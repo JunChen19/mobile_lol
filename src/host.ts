@@ -30,13 +30,41 @@ interface HostedRoom {
   name: string
   host: string
   seats: (Seat & { temporary?: boolean })[]
-  inputs: Map<number, { input: Input; at: number }>
+  inputs: Map<number, Input>
+  expires: number[]
+  sequence: number[]
+  frame: Frame & { ack: number[] }
   matchId: number
   revision: number
   game: ReturnType<typeof createTeamMatch> | null
   startAt: number
   lastTick: number
-  lastFrame: number
+  ticks: number
+  nextCountdown: number
+}
+
+const stepMs = 1000 / 60
+const slots = () => [0, 0, 0, 0, 0, 0]
+function createFrame(matchId: number): HostedRoom['frame'] {
+  // Keep the frame prefix and the final winner/events fields stable so the
+  // Android transport can recognize and replace superseded visual updates.
+  return {
+    type: 'frame',
+    matchId,
+    time: 0,
+    countdown: 0,
+    ack: slots(),
+    units: [],
+    score: [0, 0],
+    winner: null,
+    events: [],
+  }
+}
+
+function resetSlot(room: HostedRoom, slot: number) {
+  room.inputs.delete(slot)
+  room.sequence[slot] = 0
+  room.frame.ack[slot] = 0
 }
 
 const kinds: Hero[] = ['blade', 'bow', 'mage']
@@ -80,44 +108,47 @@ function vector(v?: Vec) {
   const n = Math.max(1, Math.hypot(v.s, v.t))
   return { s: v.s / n, t: v.t / n }
 }
-// Explicitly serialize display data only. AI targets and damage maps can form cycles.
-function packUnit(u: Unit) {
-  const row: WireUnit = [
-    u.id,
-    u.kind,
-    u.team,
-    round(u.s),
-    round(u.t),
-    round(u.dir.s),
-    round(u.dir.t),
-    Math.ceil(u.hp),
-    u.maxHp,
-    +u.moving,
-    round(u.attack),
-    round(u.cast),
-  ]
-  if (kinds.includes(u.kind as Hero))
-    row.push(
-      Math.floor(u.mana),
-      u.maxMana,
-      u.shield,
-      u.level,
-      u.xp,
-      u.nextXp,
-      u.gold,
-      u.kills,
-      u.deaths,
-      u.assists,
-      u.cs,
-      round(u.respawn),
-      round(u.recall),
-      u.items,
-      round(u.cd.q),
-      round(u.cd.w),
-      round(u.cd.e),
-      round(u.cd.r)
-    )
-  return row
+// Keep one dense tuple per live unit instead of allocating them at refresh rate.
+// IDs 1..6 are reserved for players, including vacant seats.
+function packUnits(rows: WireUnit[], units: Unit[]) {
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i]
+    let row = rows[i]
+    if (!row || row[0] !== u.id) {
+      row = [u.id, u.kind, u.team, 0, 0, 0, 0, 0, u.maxHp, 0, 0, 0]
+      rows[i] = row
+    }
+    row[3] = round(u.s)
+    row[4] = round(u.t)
+    row[5] = round(u.dir.s)
+    row[6] = round(u.dir.t)
+    row[7] = Math.ceil(u.hp)
+    row[9] = +u.moving
+    row[10] = round(u.attack)
+    row[11] = round(u.cast)
+    if (u.id > 6) continue
+    row[8] = u.maxHp
+    row[12] = Math.floor(u.mana)
+    row[13] = u.maxMana
+    row[14] = u.shield
+    row[15] = u.level
+    row[16] = u.xp
+    row[17] = u.nextXp
+    row[18] = u.gold
+    row[19] = u.kills
+    row[20] = u.deaths
+    row[21] = u.assists
+    row[22] = u.cs
+    row[23] = round(u.respawn)
+    row[24] = round(u.recall)
+    row[25] = u.items
+    row[26] = round(u.cd.q)
+    row[27] = round(u.cd.w)
+    row[28] = round(u.cd.e)
+    row[29] = round(u.cd.r)
+    row[30] = u.hp > 0 ? round(u.speed ?? 0) : 0
+  }
+  rows.length = units.length
 }
 const summary = (room: HostedRoom): Summary => ({
   id: room.id,
@@ -131,7 +162,7 @@ const summary = (room: HostedRoom): Summary => ({
 })
 const details = (r: HostedRoom) => ({ ...summary(r), seats: r.seats, host: r.host, matchId: r.matchId })
 
-export function createHost() {
+export function createHost({ manual = false } = {}) {
   const rooms = new Map<string, HostedRoom>()
   const users = new Map<string, User>()
   const tokens = new Map<string, User>()
@@ -147,7 +178,7 @@ export function createHost() {
       const queued = peer.transport.bufferedAmount()
       if (queued > 1024 * 1024) return terminate(peer)
       // Each frame is self-contained, so a slow link can skip stale animation data.
-      if (skippable && queued >= 128 * 1024) return
+      if (skippable && queued >= 12 * 1024) return
       peer.transport.send(typeof data === 'string' ? data : JSON.stringify(data))
     } catch {
       // A broken peer must not stop other games on the same host.
@@ -186,7 +217,7 @@ export function createHost() {
     return [start, start + 1, start + 2].find((i) => !room.seats.some((s) => s.slot === i))
   }
   function availableKind(room: HostedRoom, slot: number) {
-    const team = room.seats.filter((s) => (s.slot < 3) === (slot < 3))
+    const team = room.seats.filter((s) => s.slot < 3 === slot < 3)
     return kinds.find((k) => !team.some((s) => s.kind === k)) ?? kinds[slot % 3]
   }
   function join(user: User, room?: HostedRoom) {
@@ -220,7 +251,7 @@ export function createHost() {
     if (!room) return
     const seat = room.seats.find((s) => s.id === user.id)!
     user.room = null
-    room.inputs.delete(seat.slot)
+    resetSlot(room, seat.slot)
     room.seats = room.seats.filter((s) => s !== seat)
     const humans = room.seats.filter((s) => !s.bot)
     if (!humans.length) {
@@ -239,20 +270,38 @@ export function createHost() {
   }
   function snapshot(room: HostedRoom, now: number) {
     const game = room.game!
-    const packet = JSON.stringify({
-      type: 'frame',
-      matchId: room.matchId,
-      time: round(game.time),
-      countdown: Math.max(0, Math.ceil((room.startAt - now) / 1000)),
-      units: game.units.map(packUnit),
-      score: game.score,
-      winner: game.winner,
-      events: game.events.splice(0).map((e) => ({ ...e, src: e.src.id, dst: e.dst?.id })),
-    } satisfies Frame)
+    const frame = room.frame
+    frame.time = round(game.time)
+    frame.countdown = Math.max(0, Math.ceil((room.startAt - now) / 1000))
+    frame.score = game.score
+    frame.winner = game.winner
+    const skippable = game.winner === null && game.events.length === 0
+    let packet: string | undefined
     for (const seat of room.seats) {
-      if (seat.bot) continue
-      send(users.get(seat.id), packet, game.winner === null)
+      if (seat.bot || !seat.online) continue
+      if (!packet) {
+        packUnits(frame.units, game.units)
+        // Only send public fields. Fighter references can contain cycles.
+        for (let i = 0; i < game.events.length; i++) {
+          const e = game.events[i]
+          frame.events[i] = {
+            kind: e.kind,
+            src: e.src.id,
+            dst: e.dst?.id,
+            from: e.from,
+            to: e.to,
+            amount: e.amount,
+            duration: e.duration,
+            radius: e.radius,
+          }
+        }
+        packet = JSON.stringify(frame)
+        frame.events.length = 0
+        game.events.length = 0
+      }
+      send(users.get(seat.id), packet, skippable)
     }
+    if (!packet) game.events.length = 0
     if (game.winner !== null) {
       room.game = null
       room.inputs.clear()
@@ -287,12 +336,16 @@ export function createHost() {
           host: user.id,
           seats: [],
           inputs: new Map(),
+          expires: slots(),
+          sequence: slots(),
+          frame: createFrame(0),
           matchId: 0,
           revision: 0,
           game: null,
           startAt: 0,
           lastTick: 0,
-          lastFrame: 0,
+          ticks: 0,
+          nextCountdown: 0,
         }
         rooms.set(id, next)
         return join(user, next)
@@ -303,11 +356,19 @@ export function createHost() {
     if (room.game) {
       const game = room.game
       if (type === 'input') {
+        const slot = mine.slot
+        const seq = msg.seq
+        if (seq !== undefined && (!Number.isSafeInteger(seq) || seq <= room.sequence[slot])) return
         const v = vector(msg.input?.move)
         if (!v) return
-        const input: Input = { move: v, attack: msg.input.attack === true }
-        if (Number.isSafeInteger(msg.input.target)) input.target = msg.input.target
-        room.inputs.set(mine.slot, { input, at: performance.now() })
+        const input: Input = {
+          move: v,
+          attack: msg.input.attack === true,
+          target: Number.isSafeInteger(msg.input.target) ? msg.input.target : undefined,
+        }
+        room.inputs.set(slot, input)
+        room.expires[slot] = performance.now() + 650
+        room.sequence[slot] = seq ?? room.frame.ack[slot]
         return
       }
       if (type === 'buy') {
@@ -361,9 +422,11 @@ export function createHost() {
       room.game = createTeamMatch(room.seats.map((s) => ({ ...s })))
       room.matchId = ++serial
       room.inputs.clear()
+      room.sequence.fill(0)
+      room.frame = createFrame(room.matchId)
       room.startAt = performance.now() + 3000
       room.lastTick = room.startAt
-      room.lastFrame = 0
+      room.ticks = room.nextCountdown = 0
     } else return error(user, '无效操作')
     broadcast(room)
   }
@@ -406,7 +469,7 @@ export function createHost() {
     if (room) {
       const seat = room.seats.find((s) => s.id === user.id)!
       seat.online = false
-      room.inputs.delete(seat.slot)
+      resetSlot(room, seat.slot)
       room.game?.setBot(seat.slot, true)
       user.expiry = setTimeout(() => {
         if (user.peer || closed) return
@@ -455,35 +518,60 @@ export function createHost() {
         return
       }
       if (typeof msg?.type !== 'string') return
+      // Input is latest-state only. Allow high-refresh controls without starving
+      // ability presses, while keeping the lower lobby command rate.
+      if (msg.type === 'input' && peer.user?.room?.game) available += 0.5
       if (peer.user) command(peer.user, msg)
       else if (msg.type === 'hello') hello(peer, msg)
     }
     return { receive, disconnect: () => disconnect(peer) }
   }
 
-  const timer = setInterval(() => {
-    const now = performance.now()
+  function tick(now = performance.now()) {
+    // Android schedules its next wake at the earliest room deadline. This
+    // avoids a 24 ms gap every few frames from rounding 60 Hz to 8 ms polls.
+    let wake = now + 40
+    if (closed || rooms.size === 0) return wake
     for (const room of rooms.values()) {
-      if (!room.game) continue
-      if (now > room.lastTick) {
-        const inputs = new Map<number, Input>()
-        for (const [slot, state] of room.inputs) {
-          if (now - state.at > 650) room.inputs.delete(slot)
-          else inputs.set(slot, state.input)
+      const game = room.game
+      if (!game) continue
+      if (now < room.startAt) {
+        wake = Math.min(wake, room.startAt)
+        if (now >= room.nextCountdown) {
+          room.nextCountdown = now + 100
+          snapshot(room, now)
         }
-        // Fixed steps keep both teams on the same timeline regardless of client FPS.
-        room.lastTick = Math.max(room.lastTick, now - 200)
-        while (now - room.lastTick >= 1000 / 60 && room.game.winner === null) {
-          room.game.stepTeam(1 / 60, inputs)
-          room.lastTick += 1000 / 60
-        }
+        continue
       }
-      if (now - room.lastFrame >= 48 || room.game.winner !== null) {
+      // Keep fractional time, even when the polling interval doesn't divide 60 Hz.
+      // Never replay a queue of frames after a long scheduling pause.
+      // A 16 ms wake can run the 16.67 ms step. Advancing lastTick by exact
+      // step lengths keeps the phase adjustment from changing simulation speed.
+      const due = Math.floor((now - room.lastTick + 0.75) / stepMs)
+      wake = Math.min(wake, room.lastTick + (due + 1) * stepMs)
+      if (due <= 0 && game.winner === null) continue
+      room.lastTick += due * stepMs
+      const before = room.ticks
+      for (const slot of room.inputs.keys()) {
+        if (now > room.expires[slot]) room.inputs.delete(slot)
+      }
+      const steps = Math.min(6, due)
+      for (let i = 0; i < steps && game.winner === null; i++) {
+        game.stepTeam(1 / 60, room.inputs)
+        room.ticks++
+      }
+      // Inputs superseded or cancelled before a step must never be acknowledged.
+      if (room.ticks !== before) {
+        for (const slot of room.inputs.keys()) room.frame.ack[slot] = room.sequence[slot]
+      }
+      // Duels publish every step. Larger rooms share one snapshot per two steps.
+      if (game.winner !== null || room.seats.length <= 2 || before >> 1 !== room.ticks >> 1)
         snapshot(room, now)
-        room.lastFrame = now
-      }
     }
-  }, 1000 / 60)
+    return wake
+  }
+
+  const timer = manual ? undefined : setInterval(tick, 8)
 
   function stats() {
     let playing = 0
@@ -506,5 +594,5 @@ export function createHost() {
     tokens.clear()
   }
 
-  return { connect, stats, close }
+  return { connect, stats, tick, close }
 }

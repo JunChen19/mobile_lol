@@ -6,7 +6,9 @@
 
 ## 用安卓手机开本地服
 
-1. 用安卓手机打开 [主机页面](https://junchen19.github.io/lol/#home)，点「下载安卓主机 APK」，或[直接下载安卓主机](https://junchen19.github.io/lol/starvale-server.apk)。只有开服的手机需要安装，最低支持 Android 8.0。
+**更新到 1.1.0**　旧版 APK 包含旧客户端。请在对局结束后关闭主机，覆盖安装新版，重新开启主机。玩家重新扫码或刷新本地页面即可，无需安装应用。
+
+1. 用安卓手机打开 [主机页面](https://junchen19.github.io/lol/#home)，点「下载安卓主机 APK」，或[直接下载安卓主机](https://junchen19.github.io/lol/starvale-server.apk?v=1.1.0)。只有开服的手机需要安装，最低支持 Android 8.0。
 2. 停车后，开服手机和参战手机都连接车载 Wi-Fi。在「星瀑峡谷主机」里点「开启主机」，等屏幕显示本地网址和二维码。
 3. 朋友用手机系统浏览器扫码，或打开应用显示的 `http://手机局域网地址:4173/`。浏览器直接进入同一个大厅，不需要账号和主机码。使用主机的玩家也可以点「复制网址」，在本机浏览器打开。
 4. 保持应用运行。安卓前台服务负责对局计算，游戏页面、房间和战场数据都通过 Wi-Fi 直接传输，无需连接公网配对服务。结束后点「关闭主机」释放资源。更换 Wi-Fi 后请重新开服并扫码。
@@ -66,13 +68,19 @@
 - **风铃** 是远程射手。穿透箭适合清兵，翻滚能拉开距离，治疗提高续航。把箭雨放在聚集的敌人身上。
 - **星语** 是法师。用星火和陨星控制路口，留闪现躲避近战追击。闪现的落点也会造成伤害。
 
+## 手机画面与操作
+
+游戏按浏览器可用尺寸与安全区布置控件。可在对局中旋转手机或展开折叠屏。横屏视野更宽。高刷新率下，角色移动和瞄准随浏览器的绘图节奏更新。持续掉帧时会降低 3D 画面的渲染分辨率，帧率恢复稳定后自动调回。文字和触控坐标不随画质调整。
+
+联机时打开右上角对局菜单，可查看近一秒的画面帧率和近期操作确认耗时。后者从玩家发出指令算到收到主机执行后的战场状态，包含网络传输和等待主机计算的时间。菜单打开时对局仍在进行。
+
 ## 开发与验证
 
 开发环境使用 Node.js 22.22 和 npm。安装依赖用 `npm ci`，浏览器主机调试用 `npm run dev`。执行 `npm test` 可检查单人和多人对局、房间权限、重连及机器人接管。执行 `npm run build` 做 TypeScript 检查并生成单文件离线版。本机 Node 服务启动时读取该文件，更新后需要重启服务。安装 Chrome 并联网后，运行 `npm run test:server` 可对构建结果做浏览器联机测试，包括二维码、房间和重连。
 
 - [serve.mjs](serve.mjs) 将本机和局域网请求交给同一个大厅。[server/rooms.mjs](server/rooms.mjs) 处理 WebSocket 连接。
-- [src/portal.ts](src/portal.ts) 提供网页版入口和主机管理界面。[src/peer.ts](src/peer.ts) 提供 WebRTC 连接、心跳和重连。[src/host.ts](src/host.ts) 供两种主机共用，管理房间、以 60 Hz 运行对战模拟并推送战场快照。
-- [src/lobby.ts](src/lobby.ts) 管理免登录大厅和组队流程。[src/remote.ts](src/remote.ts) 发送操作并插值显示战场位置。[src/wire.ts](src/wire.ts) 定义传输格式。
+- [src/portal.ts](src/portal.ts) 提供网页版入口和主机管理界面。[src/peer.ts](src/peer.ts) 提供 WebRTC 连接、心跳和重连。[src/host.ts](src/host.ts) 供两种主机共用，管理房间，以 60 Hz 运行对战模拟。1v1 每步推送一次快照，更多人参与时每两步推送一次。
+- [src/lobby.ts](src/lobby.ts) 管理免登录大厅和组队流程。[src/remote.ts](src/remote.ts) 即时发送移动起停和反向操作，按主机确认的输入序号校正本机预测位置。伤害、技能、装备与胜负仍由主机判定。[src/wire.ts](src/wire.ts) 定义传输格式。
 - [src/sim.ts](src/sim.ts) 管理战斗、属性、技能和电脑对手，逻辑与画面解耦。
 - [src/terrain.ts](src/terrain.ts)、[src/structures.ts](src/structures.ts)、[src/actors.ts](src/actors.ts) 使用 Three.js 绘制地形、建筑和角色。
 - [src/main.ts](src/main.ts)、[src/hud.ts](src/hud.ts)、[src/fx.ts](src/fx.ts) 管理操作、界面和技能表现。音效由 Web Audio 实时合成。

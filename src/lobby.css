@@ -36,8 +36,10 @@
 #gate button:disabled {
   cursor: default;
 }
-#gate button:not(:disabled):hover {
-  filter: brightness(1.16);
+@media (hover: hover) and (pointer: fine) {
+  #gate button:not(:disabled):hover {
+    filter: brightness(1.16);
+  }
 }
 #gate button:not(:disabled):active {
   transform: scale(0.97);
@@ -57,11 +59,16 @@
   margin: 0;
 }
 #gate .gate-body {
+  --gutter-x: 4.5vw;
+  --gutter-y: clamp(12px, 4vh, 56px);
   height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
-  padding: clamp(12px, 4vh, 56px) max(4.5vw, env(safe-area-inset-left), env(safe-area-inset-right));
+  padding: max(var(--gutter-y), var(--safe-top)) max(var(--gutter-x), var(--safe-right))
+    max(var(--gutter-y), var(--safe-bottom)) max(var(--gutter-x), var(--safe-left));
   overflow-y: auto;
+  overscroll-behavior: contain;
   touch-action: pan-y;
 }
 #gate .glass {
@@ -412,24 +419,27 @@
   place-items: center;
   background: #000f20ad;
   backdrop-filter: blur(6px);
-  padding: 10px;
+  padding: max(8px, var(--safe-top)) max(10px, var(--safe-right))
+    max(8px, var(--safe-bottom)) max(10px, var(--safe-left));
   overflow: auto;
+  overscroll-behavior: contain;
 }
 #gate .pop {
-  width: min(26em, 92vw);
+  width: min(26em, 100%);
   text-align: center;
   padding: 2em;
 }
 #gate .close-g {
-  width: 2.4em;
-  height: 2.4em;
+  width: max(2.4em, 36px);
+  height: max(2.4em, 36px);
   color: #e4c896;
   position: absolute;
   top: 0.5em;
   right: 0.5em;
 }
 #gate .pop img {
-  width: min(12em, 42vh);
+  width: min(12em, var(--play-height) * 0.42);
+  aspect-ratio: 1;
   margin: 1em auto 0;
   display: block;
   border-radius: 4px;
@@ -483,7 +493,7 @@
   -webkit-touch-callout: default;
 }
 #gate .ready {
-  width: min(62em, 94vw);
+  width: min(62em, 100%);
   padding: 1.55em 2.25em 1.75em;
   background: linear-gradient(145deg, #102f45f2, #081d31f7);
 }
@@ -492,13 +502,20 @@
   border-bottom: 1px solid #dfbd7f5e;
 }
 #gate .ready-top h2 {
+  min-width: 0;
+  position: relative;
+  padding-right: 3.2em;
   font-size: 1.4em;
   letter-spacing: 0.03em;
 }
 #gate .ready-top h2 small {
-  margin-left: 0.45em;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
 }
 #gate .ready-top button {
+  flex: none;
   font-size: 0.96em;
   color: #f6d899;
   padding: 0.45em 0;
@@ -605,7 +622,8 @@
 #gate .unbot {
   color: #cadbe7;
   height: 100%;
-  padding-left: 0.55em;
+  min-width: 36px;
+  margin-right: -0.75em;
 }
 .picker,
 .ready-footer {
@@ -647,7 +665,7 @@
 #begin-count {
   position: fixed;
   z-index: 25;
-  top: 8%;
+  top: max(8%, var(--safe-top));
   left: 50%;
   transform: translate(-50%, 0);
   color: #ffe3a5;
@@ -658,7 +676,9 @@
   text-align: center;
   box-shadow: 0 4px 16px #01122077;
   border-radius: 5px;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(var(--play-width) - 16px);
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
 #reconnect {
@@ -666,10 +686,13 @@
 }
 #reconnect.online-wait {
   inset: 0;
+  width: auto;
+  max-width: none;
   transform: none;
   display: grid;
   place-items: center;
-  padding: 14px;
+  padding: max(14px, var(--safe-top)) max(14px, var(--safe-right))
+    max(14px, var(--safe-bottom)) max(14px, var(--safe-left));
   border: none;
   border-radius: 0;
   background: #011323b8;
@@ -772,11 +795,12 @@
     font-size: clamp(12px, min(1.5vw, 2.4vh), 15px);
   }
   #gate .gate-body {
-    padding: 3vh max(3.2vw, env(safe-area-inset-right), env(safe-area-inset-left));
+    --gutter-x: 3.2vw;
+    --gutter-y: 6px;
   }
   #gate .hall {
-    height: 85vh;
-    min-height: 300px;
+    height: min(85vh, var(--play-height) - 12px);
+    min-height: 270px;
     grid-template-columns: 43% 54%;
   }
   .wordmark {
@@ -873,7 +897,8 @@
     background-position: 14% center;
   }
   #gate .gate-body {
-    padding: max(2vh, env(safe-area-inset-top)) 3.6vw max(2vh, env(safe-area-inset-bottom));
+    --gutter-x: 3.6vw;
+    --gutter-y: 2vh;
   }
   #gate .hall {
     height: 100%;
@@ -928,17 +953,20 @@
     padding: 0.4em;
   }
   #gate .ready {
+    font-size: min(1em, var(--play-height) / 44);
     padding: 1.1em 0.9em;
   }
   .ready-top {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     padding-bottom: 0.9em;
     row-gap: 0.5em;
   }
   #gate .ready-top h2 {
     grid-row: 2;
     grid-column: span 2;
+    justify-self: center;
+    max-width: 100%;
     text-align: center;
     font-size: 1.24em;
   }
@@ -998,8 +1026,10 @@
     position: absolute;
     top: 0;
     right: 0;
-    height: 1.7em;
-    width: 1.7em;
+    height: max(1.7em, 30px);
+    width: max(1.7em, 30px);
+    min-width: 0;
+    margin: 0;
     padding: 0;
   }
   .picker {
@@ -1050,7 +1080,10 @@
     display: none;
   }
 }
-@media (orientation: portrait) and (max-height: 680px) {
+@media (orientation: portrait) and (max-height: 740px) {
+  #gate .ready {
+    font-size: min(1em, var(--play-height) / 42);
+  }
   .seat {
     height: 4.7em;
   }

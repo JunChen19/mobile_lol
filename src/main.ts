@@ -36,6 +36,7 @@ function init(link?: string, code?: string) {
   let time = 0,
     last = performance.now(),
     lastMap = 0,
+    lastHud = 0,
     dirty = true
   function reset() {
     held.clear()
@@ -208,17 +209,22 @@ function init(link?: string, code?: string) {
       goal = target = undefined
       if (k === 'Space') tap = 0.15
       held.add(k)
+      sendControls()
     }
   }
   addEventListener('keydown', keydown)
   addEventListener('keyup', (e) => {
-    held.delete(e.code)
+    if (held.delete(e.code)) sendControls()
   })
   addEventListener('contextmenu', (e) => e.preventDefault())
   addEventListener('pointerdown', () => sound.unlock(), { capture: true })
   const stick = $('stick')
+  let stickBounds: DOMRect | undefined
+  function sendControls() {
+    if (match instanceof RemoteMatch && !hud.modal && !lobby?.visible) match.push(readInput(0))
+  }
   function joystick(e: PointerEvent) {
-    const r = stick.getBoundingClientRect()
+    const r = (stickBounds ??= stick.getBoundingClientRect())
     const dx = e.clientX - r.left - r.width / 2,
       dy = e.clientY - r.top - r.height / 2
     const radius = r.width * 0.33,
@@ -226,6 +232,7 @@ function init(link?: string, code?: string) {
     stickX = dx / len
     stickY = dy / len
     if (Math.hypot(stickX, stickY) < 0.09) stickX = stickY = 0
+    sendControls()
     $('knob').style.transform = 'translate(' + stickX * radius + 'px,' + stickY * radius + 'px)'
   }
   function look(e: PointerEvent) {
@@ -290,7 +297,10 @@ function init(link?: string, code?: string) {
       onDown(e)
     }
   }
-  bindPointer('world', clickMap)
+  bindPointer('world', (e) => {
+    clickMap(e)
+    sendControls()
+  })
   bindPointer('mapBox', (e) => {
     lookId = e.pointerId
     look(e)
@@ -300,6 +310,7 @@ function init(link?: string, code?: string) {
     joyId = e.pointerId
     goal = target = undefined
     started = true
+    stickBounds = stick.getBoundingClientRect()
     stick.classList.add('on')
     joystick(e)
   })
@@ -308,6 +319,7 @@ function init(link?: string, code?: string) {
     goal = target = undefined
     hitId = e.pointerId
     tap = 0.17
+    sendControls()
   })
   for (const key of keys)
     bindPointer(key, (e) => {
@@ -323,6 +335,7 @@ function init(link?: string, code?: string) {
     if (e.pointerId === aim?.id) updateAim(e)
   })
   function end(e: PointerEvent) {
+    const release = e.pointerId === joyId || e.pointerId === hitId
     if (e.pointerId === joyId) {
       stick.classList.remove('on')
       stickX = stickY = 0
@@ -334,6 +347,7 @@ function init(link?: string, code?: string) {
       scene.look = null
     }
     if (e.pointerId === hitId) hitId = undefined
+    if (release) sendControls()
     if (aim?.id === e.pointerId) {
       updateAim(e)
       const { key, cancel, dir } = aim
@@ -384,11 +398,12 @@ function init(link?: string, code?: string) {
     const liveMenu =
       match.online && (match.winner === null || (hud.modal !== 'leave' && hud.modal !== 'result'))
     if (!lobby?.visible && (!hud.modal || dirty || liveMenu)) {
+      const refreshHud = dirty || match.events.length > 0 || now - lastHud >= 32
       dirty = false
       if (!hud.modal || match.online) {
         time += dt
         if (started) match.step(dt, hud.modal ? { move: { s: 0, t: 0 }, attack: false } : readInput(dt))
-        for (const e of match.events.splice(0)) {
+        for (const e of match.events) {
           fx.add(e, match)
           hud.event(e, match)
           sound.effect(e, match.player)
@@ -396,10 +411,15 @@ function init(link?: string, code?: string) {
             goal = target = undefined
           }
         }
+        match.events.length = 0
       }
       scene.render(match, time, dt)
       fx.draw(match, dt, time)
-      hud.update(match)
+      // Labels, inventory and cooldown text don't need to repaint at 120 Hz.
+      if (refreshHud) {
+        hud.update(match)
+        lastHud = now
+      }
       const low = match.player.hp > 0 && match.player.hp / match.player.maxHp < 0.22
       $('damage').style.opacity = String(Math.max(fx.hurt, low ? 0.24 + 0.09 * Math.sin(time * 5) : 0))
       if (now - lastMap >= 60 || !lastMap) {
@@ -445,11 +465,20 @@ function init(link?: string, code?: string) {
       } else show('pause')
     }
   })
-  addEventListener('resize', () => {
+  function resize() {
+    stickBounds = undefined
     scene.resize()
     fx.resize()
     dirty = true
-  })
+  }
+  addEventListener('resize', resize)
+  // Browser chrome and fold/unfold can change 100dvh without an orientation event.
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(() => {
+      if (view.clientWidth && (view.clientWidth !== scene.width || view.clientHeight !== scene.height))
+        resize()
+    }).observe(view)
+  }
   requestAnimationFrame(frame)
 }
 // Only players need a 3D context. A browser without WebGL can still host the whole match.

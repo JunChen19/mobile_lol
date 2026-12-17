@@ -44,7 +44,13 @@ test('all six humans share one clock with independent input, purchases, mana and
     assert.equal(blue.s, -red.s)
     assert.equal(blue.t, -red.t)
   }
-  m.stepTeam(0.25, new Map([[0, move(-1)], [3, move(1)]]))
+  m.stepTeam(
+    0.25,
+    new Map([
+      [0, move(-1)],
+      [3, move(1)],
+    ])
+  )
   assert.ok(m.unitFor(0).s < -6)
   assert.equal(m.unitFor(0).s, -m.unitFor(3).s)
   m.stepTeam(0.1, empty)
@@ -74,7 +80,13 @@ test('simultaneous lethal swings award both kills, gold and respawns', () => {
   const red = m.unitFor(3)
   Object.assign(blue, { s: -1, t: 7, hp: 50 })
   Object.assign(red, { s: 1, t: 7, hp: 50 })
-  m.stepTeam(0.25, new Map([[0, attack], [3, attack]]))
+  m.stepTeam(
+    0.25,
+    new Map([
+      [0, attack],
+      [3, attack],
+    ])
+  )
   assert.deepEqual(m.score, [1, 1])
   for (const u of [blue, red]) {
     assert.equal(u.hp, 0)
@@ -97,7 +109,13 @@ test('focus fire credits one kill, an assist, and separate rewards', () => {
   Object.assign(m.unitFor(3), { s: 1, t: 6 })
   Object.assign(m.unitFor(4), { s: 1, t: 8 })
   const focus = { ...attack, target: victim.id }
-  m.stepTeam(0.25, new Map([[3, focus], [4, focus]]))
+  m.stepTeam(
+    0.25,
+    new Map([
+      [3, focus],
+      [4, focus],
+    ])
+  )
   assert.deepEqual(m.score, [0, 1])
   const red = [m.unitFor(3), m.unitFor(4)]
   assert.equal(red[0].kills + red[1].kills, 1)
@@ -183,3 +201,21 @@ for (const size of [1, 2, 3]) {
     }
   })
 }
+
+test('boots and temporary slows modify both published speed and actual movement', () => {
+  const m = createTeamMatch([seat(0), seat(3, 'mage')])
+  const player = m.unitFor(0)
+  player.gold = 420
+  assert.ok(m.buyFor(0, 1))
+  const normal = 5.5 * 1.14
+  assert.equal(player.speed, normal)
+  assert.ok(m.useFor(3, 'r', { s: -1, t: 0 }))
+  m.stepTeam(0.2, empty)
+  assert.equal(player.speed, normal * 0.65)
+  const t = player.t
+  const forward = new Map([[0, move(0, 1)]])
+  m.stepTeam(1 / 60, forward)
+  assert.ok(Math.abs((player.t - t) * 60 - player.speed) < 1e-8)
+  m.stepTeam(3, forward)
+  assert.equal(player.speed, normal)
+})

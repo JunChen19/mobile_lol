@@ -87,7 +87,11 @@ function makeRing(red = false) {
   mesh.rotation.x = -Math.PI / 2
   return mesh
 }
-type Model = { root: T.Group; animate: (time: number, move: number, attack: number, cast: number) => void }
+type Model = {
+  root: T.Group
+  animate: (time: number, move: number, attack: number, cast: number) => void
+  parts?: { source: T.Mesh; batch: T.InstancedMesh }[]
+}
 export class World {
   scene = new T.Scene()
   camera = new T.OrthographicCamera(-18, 18, 10, -10, 0.1, 110)
@@ -97,6 +101,16 @@ export class World {
   ring = makeRing()
   private redRing?: ReturnType<typeof makeRing>
   private firstFrame = true
+  private readonly mobile = matchMedia('(pointer:coarse)').matches
+  private readonly active = new Set<number>()
+  private readonly batches = new Map<T.BufferGeometry, T.InstancedMesh>()
+  private shadowTime = -1
+  private resolution = 1
+  private sampleTime = 0
+  private samples = 0
+  private missed = 0
+  private fast = 0
+  private stable = 0
   models = new Map<number, Model>()
   pools = new Map<string, Model[]>()
   cx = 0
@@ -118,17 +132,19 @@ export class World {
   constructor(el: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas: el,
-      antialias: true,
+      // High-density touch screens already supersample the CSS viewport.
+      antialias: !this.mobile || devicePixelRatio < 2,
       powerPreference: 'high-performance',
       alpha: false,
     })
     this.renderer.setClearColor(0x244444)
     this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.autoUpdate = !this.mobile
     this.renderer.shadowMap.type = T.PCFShadowMap
     const light = this.sun
     light.castShadow = true
     const sh = light.shadow
-    const shadowSize = matchMedia('(pointer:coarse)').matches ? 1024 : 2048
+    const shadowSize = this.mobile ? 1024 : 2048
     sh.mapSize.set(shadowSize, shadowSize)
     Object.assign(sh.camera, { left: -26, right: 26, bottom: -26, top: 26, near: 0.5, far: 65 })
     sh.camera.updateProjectionMatrix()
@@ -142,15 +158,55 @@ export class World {
       this.terrain.root,
       this.ring
     )
+    // Only the glow sprites change transform in the terrain. The stream and
+    // fireflies animate through shader uniforms and vertex attributes.
+    this.terrain.root.traverse((object) => {
+      if (object instanceof T.Mesh) {
+        object.updateMatrix()
+        object.matrixAutoUpdate = false
+      }
+    })
     this.resize()
   }
+  private setResolution() {
+    const dpr = Math.min(devicePixelRatio, 1.8, Math.sqrt(2950000 / (this.width * this.height)))
+    this.renderer.setDrawingBufferSize(this.width, this.height, dpr * this.resolution)
+  }
+  // Estimate frame pressure over a whole window. A single missed refresh,
+  // shader warm-up or tab switch should never trigger a canvas reallocation.
+  private adapt(dt: number) {
+    if (!this.mobile || devicePixelRatio < 2 || dt >= 0.08) return
+    this.samples++
+    this.sampleTime += dt
+    if (dt > 0.021) this.missed++
+    if (dt < 0.014) this.fast++
+    if (this.sampleTime < 1.5) return
+    const slow = this.missed / this.samples
+    const fast = this.fast / this.samples
+    const next = slow > 0.15 || (fast > 0.55 && fast < 0.81)
+    this.stable = slow < 0.035 && (fast < 0.1 || fast > 0.93) ? this.stable + 1 : 0
+    const scale = next
+      ? Math.max(0.7, this.resolution - 0.15)
+      : this.stable >= 5
+        ? Math.min(1, this.resolution + 0.15)
+        : this.resolution
+    this.sampleTime = this.samples = this.missed = this.fast = 0
+    if (scale !== this.resolution) {
+      this.resolution = scale
+      this.stable = 0
+      this.setResolution()
+    }
+  }
   resize() {
-    this.width = innerWidth
-    this.height = innerHeight
-    const dpr = Math.min(devicePixelRatio, 1.8, Math.sqrt(2950000 / (innerWidth * innerHeight)))
-    this.renderer.setPixelRatio(dpr)
-    this.renderer.setSize(this.width, this.height, false)
-    this.unit = Math.min(this.height / 20.5, this.width / 18) * this.zoom
+    const el = this.renderer.domElement
+    this.width = el.clientWidth || innerWidth
+    this.height = el.clientHeight || innerHeight
+    this.shadowTime = -1
+    this.setResolution()
+    // Keep the lane readable on both halves of a foldable without distorting
+    // models or changing touch-to-ground projection.
+    const minWidth = this.width >= this.height ? Math.min(34, (24 * this.width) / this.height) : 18
+    this.unit = Math.min(this.height / 20.5, this.width / minWidth) * this.zoom
     const w = this.width / this.unit / 2,
       h = this.height / this.unit / 2
     Object.assign(this.camera, { left: -w, right: w, top: h, bottom: -h })
@@ -166,6 +222,41 @@ export class World {
     const dx = this.cx + (x - this.width / 2) / this.unit,
       dz = this.cz + (y - this.height / 2) / this.unit / tilt
     return { s: 0.8 * dx - 0.6 * dz, t: 0.6 * dx + 0.8 * dz }
+  }
+  // Minions of one type share geometry but keep their own animated joints.
+  // Submit each rigid part once for the wave, including the shadow pass.
+  private batchMinion(model: Model) {
+    const parts: NonNullable<Model['parts']> = []
+    model.root.traverse((source) => {
+      if (!(source instanceof T.Mesh)) return
+      let batch = this.batches.get(source.geometry)
+      if (!batch) {
+        batch = new T.InstancedMesh(source.geometry, source.material, 32)
+        batch.count = 0
+        batch.castShadow = source.castShadow
+        batch.receiveShadow = source.receiveShadow
+        batch.renderOrder = source.renderOrder
+        batch.frustumCulled = false // Culling is performed once per unit.
+        batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        this.scene.add(batch)
+        this.batches.set(source.geometry, batch)
+      }
+      parts.push({ source, batch })
+    })
+    model.parts = parts
+  }
+  private drawMinion(model: Model) {
+    const parts = model.parts!
+    for (const { batch } of parts) {
+      // If waves ever exceed the buffer, draw surplus actors normally.
+      if (batch.count >= batch.instanceMatrix.count) {
+        if (!model.root.parent) this.scene.add(model.root)
+        return
+      }
+    }
+    if (model.root.parent) model.root.removeFromParent()
+    model.root.updateMatrixWorld()
+    for (const { source, batch } of parts) batch.setMatrixAt(batch.count++, source.matrixWorld)
   }
   private addModel(u: Unit) {
     const key = u.kind + u.team
@@ -183,10 +274,11 @@ export class World {
       sh.renderOrder = -1
       m.root.add(sh)
       m.root.userData.pool = key
+      if (this.mobile && (u.kind === 'melee' || u.kind === 'ranged')) this.batchMinion(m)
     }
     m.root.position.set(wx(u), 0, wz(u))
     if (!building(u.kind)) m.root.rotation.y = Math.atan2(wx(u.dir), wz(u.dir))
-    this.scene.add(m.root)
+    if (!m.parts) this.scene.add(m.root)
     this.models.set(u.id, m)
     return m
   }
@@ -202,8 +294,10 @@ export class World {
     this.look = null
     this.shake = 0
     this.firstFrame = true
+    this.shadowTime = -1
   }
   render(game: Match, time: number, dt: number) {
+    this.adapt(dt)
     const player = game.player
     const target = this.look || player
     const rate = this.firstFrame || game.time === 0 || this.look ? 1 : 1 - Math.exp(-dt * 10)
@@ -222,8 +316,19 @@ export class World {
     // Keep shadow texels steady during slow camera pans.
     const sx = Math.round(cx * 8) / 8,
       sz = Math.round(cz * 8) / 8
-    this.sun.position.set(sx - 15, 27, sz - 12)
-    this.sun.target.position.set(sx, 0, sz)
+    // Share shadow passes across display frames. Refresh immediately on a
+    // minimap jump, so an old shadow atlas is never projected over a new area.
+    if (
+      !this.mobile ||
+      time - this.shadowTime >= 0.032 ||
+      Math.abs(sx - this.sun.target.position.x) > 2 ||
+      Math.abs(sz - this.sun.target.position.z) > 2
+    ) {
+      this.shadowTime = time
+      this.sun.position.set(sx - 15, 27, sz - 12)
+      this.sun.target.position.set(sx, 0, sz)
+      this.renderer.shadowMap.needsUpdate = true
+    }
     this.terrain.animate(time)
     if (player.team && !this.redRing) {
       this.redRing = makeRing(true)
@@ -234,7 +339,9 @@ export class World {
     const marker = player.team ? this.redRing! : this.ring
     marker.position.set(wx(player), 0.084, wz(player))
     marker.rotation.z = 0.16 * time
-    const active = new Set<number>()
+    const active = this.active
+    active.clear()
+    for (const batch of this.batches.values()) batch.count = 0
     for (const u of game.units) {
       if (u.hp <= 0) continue
       const x = wx(u),
@@ -252,6 +359,14 @@ export class World {
         m.root.rotation.y += Math.atan2(Math.sin(theta), Math.cos(theta)) * (1 - Math.exp(-dt * 22))
       }
       m.animate(time + u.id * 1.27, u.moving ? 1 : 0, u.attack, u.cast)
+      if (m.parts) this.drawMinion(m)
+    }
+    for (const batch of this.batches.values()) {
+      batch.visible = batch.count > 0
+      if (!batch.visible) continue
+      batch.instanceMatrix.clearUpdateRanges()
+      batch.instanceMatrix.addUpdateRange(0, batch.count * 16)
+      batch.instanceMatrix.needsUpdate = true
     }
     for (const [id, m] of this.models) if (!active.has(id)) this.recycle(id, m)
     this.renderer.render(this.scene, this.camera)

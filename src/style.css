@@ -9,9 +9,18 @@
   --line: #c8a05b;
   --dark: #061623;
   --gold: #ffdc89;
-  --left: max(20rem, env(safe-area-inset-left));
-  --right: max(20rem, env(safe-area-inset-right));
-  --bottom: max(14rem, env(safe-area-inset-bottom));
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --viewport-height: 100vh;
+  --play-width: calc(100vw - var(--safe-left) - var(--safe-right));
+  --play-height: calc(var(--viewport-height) - var(--safe-top) - var(--safe-bottom));
+}
+@supports (height: 100dvh) {
+  :root {
+    --viewport-height: 100dvh;
+  }
 }
 * {
   box-sizing: border-box;
@@ -81,6 +90,16 @@ svg {
 #hud #stick {
   pointer-events: auto;
 }
+/* Keep the playfield full bleed. Only inset the controls, once, on all four sides. */
+#hud {
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  width: auto;
+  height: auto;
+  overflow: visible;
+  --left: 20rem;
+  --right: 20rem;
+  --bottom: 14rem;
+}
 #vignette {
   background:
     radial-gradient(ellipse at 50% 45%, transparent 45%, #011a2b17 70%, #03152074 110%),
@@ -94,7 +113,7 @@ svg {
 #corner {
   position: absolute;
   left: var(--left);
-  top: max(17rem, env(safe-area-inset-top));
+  top: 17rem;
   display: grid;
   justify-items: center;
   gap: 8rem;
@@ -223,7 +242,7 @@ svg {
 }
 #tools {
   position: absolute;
-  top: max(18rem, env(safe-area-inset-top));
+  top: 18rem;
   right: var(--right);
   display: flex;
   gap: 11rem;
@@ -305,6 +324,9 @@ svg {
   opacity: 1;
   border-color: #adfaff;
   cursor: grabbing;
+}
+#stick.on #knob {
+  will-change: transform;
 }
 #champ {
   position: absolute;
@@ -525,7 +547,7 @@ svg {
 }
 #e {
   right: 95rem;
-  bottom: 189rem;
+  bottom: 192rem;
 }
 #r {
   right: -7rem;
@@ -658,12 +680,16 @@ svg {
 #shade {
   background: #010916a3;
   backdrop-filter: blur(4px);
-  padding: 12px;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  align-items: center;
+  padding: max(8px, var(--safe-top)) max(12px, var(--safe-right))
+    max(8px, var(--safe-bottom)) max(12px, var(--safe-left));
 }
 #panel {
   position: relative;
   width: min(760rem, 95vw);
-  max-height: 92dvh;
+  max-width: 100%;
+  max-height: min(100%, var(--viewport-height) * 0.94);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: radial-gradient(ellipse at 50% 0%, #1d3c4c 0, #0e2433 46%, #081927 100%);
@@ -709,9 +735,11 @@ svg {
   color: #ffdc91;
   font-weight: 600;
 }
-#panel button:hover,
-#hud button:hover {
-  filter: brightness(1.13);
+@media (hover: hover) and (pointer: fine) {
+  #panel button:hover,
+  #hud button:hover {
+    filter: brightness(1.13);
+  }
 }
 #panel .close {
   position: absolute;
@@ -858,6 +886,51 @@ svg {
   font-size: 45rem;
 }
 @media (pointer: coarse) {
+  /* The minimap redraws often and online matches keep rendering behind the menu. */
+  #mapBox,
+  #champ {
+    filter: none;
+  }
+  #shade {
+    backdrop-filter: none;
+    background: #010916c9;
+  }
+  #shop,
+  #kda {
+    min-height: 32px;
+  }
+  .tool {
+    min-width: 35px;
+    min-height: 35px;
+  }
+  .tool svg {
+    width: max(24rem, 17px);
+  }
+  #panel .close {
+    top: 2rem;
+    right: 3rem;
+    min-height: 40px;
+    min-width: 40px;
+    font-size: max(31rem, 24px);
+  }
+  #panel footer button {
+    min-height: max(44rem, 36px);
+  }
+  #hud .skill::before,
+  #hud #score::before,
+  #hud .tool::before {
+    content: '';
+    position: absolute;
+    inset: -4rem;
+    border-radius: inherit;
+  }
+  #hud .tool {
+    position: relative;
+  }
+  #b {
+    width: 74rem;
+    height: 74rem;
+  }
   .skill small {
     display: none;
   }
@@ -865,59 +938,52 @@ svg {
     display: block;
     font-size: 16rem;
   }
-  #attack,
-  #b,
-  #q,
-  #w,
-  #e,
-  #r {
-    touch-action: none;
-  }
 }
-@media (max-aspect-ratio: 5/4) and (orientation: landscape) {
-  #skills {
-    right: 12rem;
-  }
-  #stick {
-    left: 36rem;
-  }
-  #champ {
-    left: 44%;
-  }
-}
-@media (max-height: 570px) and (orientation: landscape) {
+/* Size for the shorter of the two available axes, including folded displays. */
+@media (orientation: landscape) and (max-width: 1080px),
+  (orientation: landscape) and (max-height: 690px),
+  (orientation: landscape) and (pointer: coarse) {
   :root {
-    font-size: min(0.084vw, 0.158vh);
-    --left: max(12rem, env(safe-area-inset-left));
-    --right: max(12rem, env(safe-area-inset-right));
-    --bottom: max(5rem, env(safe-area-inset-bottom));
+    font-size: min(var(--play-width) / 980, var(--play-height) / 535, 1.12px);
+  }
+  #hud {
+    --left: 12rem;
+    --right: 12rem;
+    --bottom: 7rem;
   }
   #stick {
-    left: calc(var(--left) + 35rem);
+    left: calc(var(--left) + 24rem);
     bottom: calc(var(--bottom) + 29rem);
   }
   #mapBox {
-    width: 160rem;
-    height: 160rem;
+    width: 152rem;
+    height: 152rem;
   }
   #corner,
   #tools {
     top: 11rem;
   }
   #skills {
-    right: calc(var(--right) + 20rem);
-    bottom: calc(var(--bottom) + 16rem);
+    right: calc(var(--right) + 16rem);
+    bottom: calc(var(--bottom) + 13rem);
   }
   #champ {
-    left: 46%;
-    transform: translateX(-50%) scale(0.91);
+    left: 44%;
   }
   #hint {
-    bottom: calc(var(--bottom) + 98rem);
-    font-size: 18rem;
+    left: 46%;
+    bottom: calc(var(--bottom) + 115rem);
+    font-size: 17rem;
+    padding-inline: 12rem;
+  }
+  #feed {
+    top: max(76rem, 11%);
+  }
+  #notice {
+    top: max(128rem, 22%);
   }
   #b {
-    right: 270rem;
+    right: 264rem;
   }
   #panel {
     width: min(980rem, 95vw);
@@ -937,16 +1003,35 @@ svg {
     font-size: 18rem;
   }
 }
+@media (orientation: landscape) and (max-aspect-ratio: 12/5) and (pointer: coarse),
+  (orientation: landscape) and (max-width: 1080px) and (max-aspect-ratio: 12/5),
+  (orientation: landscape) and (max-height: 690px) and (max-aspect-ratio: 12/5) {
+  #tools {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    gap: 9rem;
+  }
+  #kda {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: end;
+    padding-inline: 10rem;
+    letter-spacing: 0.6rem;
+  }
+}
 @media (orientation: portrait) {
   :root {
-    font-size: min(0.171vw, 0.103vh);
+    font-size: min(var(--play-width) / 590, var(--play-height) / 805, 1.28px);
+  }
+  #hud {
     --left: 12rem;
     --right: 12rem;
-    --bottom: max(14rem, env(safe-area-inset-bottom));
   }
   #score {
-    transform: translateX(-50%) scale(0.72);
+    transform: translateX(-50%) scale(0.69);
     transform-origin: top;
+  }
+  #hud #score::before {
+    bottom: -27rem;
   }
   #corner {
     top: 16rem;
@@ -957,22 +1042,26 @@ svg {
   }
   #shop {
     min-width: 120rem;
+    gap: 5rem;
+    padding-inline: 8rem;
+    font-size: 19rem;
   }
   #tools {
     display: grid;
-    grid-template-columns: repeat(2, 50rem);
-    gap: 10rem;
+    grid-template-columns: repeat(2, max(54rem, 35px));
+    gap: 8rem;
     top: 16rem;
   }
   #kda {
     grid-row: 2;
     grid-column: span 2;
-    font-size: 17rem;
+    font-size: max(17rem, 11px);
     padding: 0;
     gap: 4rem;
     letter-spacing: 0;
   }
-  #full {
+  #full,
+  #kda svg {
     display: none;
   }
   .tool {
@@ -981,41 +1070,45 @@ svg {
   }
   #stick {
     left: 22rem;
-    bottom: calc(var(--bottom) + 81rem);
+    bottom: calc(var(--bottom) + 94rem);
     height: 182rem;
     width: 182rem;
   }
   #champ {
     left: 50%;
     bottom: var(--bottom);
-    transform: translateX(-50%) scale(0.9);
+    transform: translateX(-50%);
   }
   #skills {
     right: 26rem;
-    bottom: calc(var(--bottom) + 83rem);
+    bottom: calc(var(--bottom) + 94rem);
     transform: scale(0.92);
     transform-origin: right bottom;
   }
   #b {
     right: 260rem;
   }
+  #cancel {
+    bottom: calc(var(--bottom) + 340rem);
+  }
   #hint {
     bottom: auto;
-    top: 18%;
+    top: max(222rem, 18%);
+    padding-inline: 12rem;
     font-size: 17rem;
   }
   #feed {
-    top: 22%;
+    top: max(222rem, 20%);
     font-size: 18rem;
   }
   #notice {
-    top: 30%;
+    top: max(274rem, 26%);
+  }
+  #dead {
+    top: max(330rem, 32%);
   }
   #panel {
     padding: 28rem 22rem;
-  }
-  .grid {
-    grid-template-columns: 1fr;
   }
   .entry {
     padding: 11rem;
@@ -1032,9 +1125,14 @@ svg {
     padding-left: 6rem;
   }
 }
+@media (orientation: portrait) and (max-width: 570px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
 #pickTag {
   position: absolute;
-  left: -42rem;
+  left: -25rem;
   bottom: 2rem;
   font-weight: 600;
   white-space: nowrap;

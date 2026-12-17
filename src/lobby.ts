@@ -297,7 +297,7 @@ export class Lobby {
           this.hide()
           this.hooks.start(this.current!)
         }
-        this.countdown.hidden = !msg.countdown
+        if (this.countdown.hidden === !!msg.countdown) this.countdown.hidden = !msg.countdown
         if (msg.countdown) {
           const label = String(Number(msg.countdown))
           if (this.countdown.querySelector('b')?.textContent !== label)

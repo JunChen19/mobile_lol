@@ -14,7 +14,7 @@ interface GameHost {
   connect(id: string): void
   message(id: string, text: string): void
   disconnect(id: string): void
-  tick(): void
+  tick(): number
   shutdown(): void
 }
 
@@ -102,7 +102,8 @@ if (!String.prototype.normalize) {
 // host.ts (and instantiate its TextEncoder) before installing the shims.
 declare function require(path: './host.ts'): typeof import('./host.ts')
 const { createHost } = require('./host.ts')
-const host = createHost()
+// Java drives the loop from the next simulation deadline. No nested JS interval.
+const host = createHost({ manual: true })
 const connections = new Map<string, ReturnType<typeof host.connect>>()
 let stopped = false
 let lastOnline = -1
@@ -153,8 +154,9 @@ runtime.gameHost = {
   },
 
   tick() {
-    if (stopped) return
+    if (stopped) return 0
     now = native.now()
+    const wake = host.tick(now)
     for (const [id, timer] of timers) {
       if (now < timer.due) continue
       // Coalesce missed callbacks after a pause. The host already catches up
@@ -164,6 +166,7 @@ runtime.gameHost = {
       timer.run()
     }
     report()
+    return wake
   },
 
   shutdown() {

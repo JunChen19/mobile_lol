@@ -24,10 +24,11 @@ export class Overlay {
   resize() {
     const dpr = Math.min(window.devicePixelRatio, 2),
       c = this.c
-    c.canvas.width = Math.round(innerWidth * dpr)
-    c.canvas.height = Math.round(innerHeight * dpr)
+    const { width, height } = this.world
+    c.canvas.width = Math.round(width * dpr)
+    c.canvas.height = Math.round(height * dpr)
     c.setTransform(dpr, 0, 0, dpr, 0, 0)
-    this.scale = Math.max(0.65, Math.min(innerWidth / 1370, innerHeight / 750, 1.4))
+    this.scale = Math.max(0.65, Math.min(width / 1370, height / 750, 1.4))
     c.textAlign = 'center'
     c.textBaseline = 'middle'
     c.lineJoin = c.lineCap = 'round'
@@ -396,8 +397,9 @@ export class Overlay {
     const occupied: { x: number; y: number; r: number }[] = []
     const spacing = game.online ? 32 * k : 23 * k
     // Reserve the player's bar first. Remote snapshots can arrive in either team's order.
-    for (const v of [game.player, ...game.units.filter((u) => u.id !== game.player.id)]) {
-      if (v.hp <= 0) continue
+    for (let i = -1; i < game.units.length; i++) {
+      const v = i < 0 ? game.player : game.units[i]
+      if ((i >= 0 && v === game.player) || v.hp <= 0) continue
       const large = building(v.kind),
         champ = hero(v.kind),
         own = v.id === game.player.id,
@@ -406,7 +408,7 @@ export class Overlay {
       const x = Math.round(pos.x)
       let y = Math.round(pos.y - (large ? (v.kind === 'core' ? 4.95 : 3.58) : champ ? 2.12 : 1.21) * w.unit)
       const half = (own ? 54 : large ? 51 : champ ? 42 : 15) * k
-      if (x < -half || x > innerWidth + half || y < -20 || y > innerHeight + 40) continue
+      if (x < -half || x > w.width + half || y < -20 || y > w.height + 40) continue
       if (champ || large) {
         for (let i = 0; i < occupied.length; i++) {
           if (
@@ -471,7 +473,8 @@ export class Overlay {
     this.hurt = Math.max(0, this.hurt - dt * 1.22)
     const f = w.screen(p)
     for (const v of game.units) {
-      if (v.hp <= 0) continue
+      if (v.hp <= 0 || (!v.recall && v.id !== this.target && (!building(v.kind) || v.team === p.team)))
+        continue
       const { x, y } = w.screen(v)
       if (v.id === this.target && v.team !== p.team)
         this.ring(x, y, u * (building(v.kind) ? 2 : 1.16), '#ff635c', 3, '#ff315021')
@@ -532,12 +535,14 @@ export class Overlay {
         c.stroke()
       }
     }
-    this.list = this.list.filter((e) => {
-      if (e.age >= e.life) return false
+    let keep = 0
+    for (const e of this.list) {
+      if (e.age >= e.life) continue
       this.motion(e, p)
       e.age += dt
-      return true
-    })
+      this.list[keep++] = e
+    }
+    this.list.length = keep
     this.health(game)
   }
 }

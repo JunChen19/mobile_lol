@@ -17,7 +17,7 @@ const copy = path('M9 9h12v12H9zM5 15H3V3h12v2')
 const wifi = path('M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0M12 20h.1')
 
 const apk =
-  '<a class="apk" href="./starvale-server.apk" download="starvale-server.apk">' +
+  '<a class="apk" href="./starvale-server.apk?v=1.1.0" download="starvale-server.apk">' +
   path('M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5') +
   '下载安卓主机 APK</a>'
 

@@ -25,6 +25,7 @@ export interface Unit extends Vec {
   respawn: number // seconds remaining for dead hero
   cd: Record<Key, number> // remaining seconds
   moving: boolean
+  speed?: number // world units/sec at full input after items and movement modifiers
   attack: number
   cast: number // 1 down to 0 over ~0.4s
   recall: number // 0 inactive, otherwise elapsed seconds of a 3s channel
@@ -64,6 +65,7 @@ export interface Input {
 } // move 0..1, optional focus id
 export interface Match {
   online?: boolean
+  diagnostics?: { fps: number; response: number }
   time: number
   units: Unit[]
   player: Unit

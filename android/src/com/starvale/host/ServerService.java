@@ -12,6 +12,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -44,8 +45,8 @@ public final class ServerService extends Service {
     private Game game;
     private LanServer transport;
     private PowerManager.WakeLock cpu;
-    private WifiManager.WifiLock wifi;
-    private long nextTick, networkCheck;
+    private WifiManager.WifiLock wifi, latency;
+    private long networkCheck;
     private String address;
 
     public interface NativeHost {
@@ -60,14 +61,14 @@ public final class ServerService extends Service {
         void connect(String id);
         void disconnect(String id);
         void message(String id, String text);
-        void tick();
+        double tick();
         void shutdown();
     }
 
     private final NativeHost bridge = new NativeHost() {
         public void send(String id, String text) { transport.send(id, text); }
         public void close(String id) { transport.close(id); }
-        public double now() { return SystemClock.elapsedRealtime(); }
+        public double now() { return SystemClock.elapsedRealtimeNanos() / 1_000_000.0; }
         public String randomHex(int bytes) {
             byte[] data = new byte[bytes];
             rng.nextBytes(data);
@@ -151,7 +152,7 @@ public final class ServerService extends Service {
         startForeground(1, notification("正在启动本地服务器"));
         error = "";
         starting = true;
-        thread = new HandlerThread("Starvale-Match");
+        thread = new HandlerThread("Starvale-Match", android.os.Process.THREAD_PRIORITY_FOREGROUND);
         thread.start();
         worker = new Handler(thread.getLooper());
         worker.post(this::startServer);
@@ -174,15 +175,26 @@ public final class ServerService extends Service {
             transport.start();
             cpu = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Starvale:server");
             cpu.acquire();
-            wifi = getApplicationContext().getSystemService(WifiManager.class)
-                    .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Starvale:network");
-            wifi.acquire();
+            WifiManager network = getApplicationContext().getSystemService(WifiManager.class);
+            // Android 10–13 can use low latency in the foreground and fall back
+            // to high performance in the background. API 34 maps both to low latency.
+            if (Build.VERSION.SDK_INT < 34) {
+                wifi = network.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Starvale:network");
+                wifi.acquire();
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    latency = network.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "Starvale:latency");
+                    latency.acquire();
+                } catch (RuntimeException unavailable) {
+                    Log.w("Starvale", "Low latency Wi-Fi unavailable", unavailable);
+                }
+            }
             if (stopping) return;
             url = "http://" + address + ":" + PORT + "/";
             running = true;
             starting = false;
             startForeground(1, notification("主机在线　" + url));
-            nextTick = SystemClock.uptimeMillis();
             tick();
         } catch (IOException e) {
             Log.e("Starvale", "Server startup", e);
@@ -196,7 +208,7 @@ public final class ServerService extends Service {
     private void tick() {
         if (stopping) return;
         try {
-            game.tick();
+            double wake = game.tick();
             long now = SystemClock.uptimeMillis();
             if (now >= networkCheck) {
                 networkCheck = now + 3000;
@@ -205,8 +217,10 @@ public final class ServerService extends Service {
                     return;
                 }
             }
-            nextTick = Math.max(now + 1, nextTick + 16);
-            worker.postAtTime(this::tick, nextTick);
+            // The simulation clock includes sleep while Handler uses uptime.
+            // Target an absolute deadline, independent of work in this step.
+            long delay = Math.round(wake) - SystemClock.elapsedRealtime();
+            worker.postDelayed(this::tick, Math.max(1, Math.min(40, delay)));
         } catch (RuntimeException e) {
             Log.e("Starvale", "Simulation stopped", e);
             fail("游戏服务已停止，请重新开启主机");
@@ -234,6 +248,7 @@ public final class ServerService extends Service {
                     if (game != null) game.shutdown();
                 } finally {
                     if (js != null) js.close();
+                    if (latency != null && latency.isHeld()) latency.release();
                     if (wifi != null && wifi.isHeld()) wifi.release();
                     if (cpu != null && cpu.isHeld()) cpu.release();
                     thread.quitSafely();

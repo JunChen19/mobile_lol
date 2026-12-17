@@ -38,9 +38,7 @@ const guide = (m: Match) => {
     : '用 WASD 或方向键移动，按住空格追击。点击地面移动，点击敌人锁定攻击。按 Q / Shift / E / R 或数字 1–4 自动瞄准，拖动技能图标可定向施放。'
   return (
     (m.online
-      ? '<h1>对局菜单</h1><p><strong>联机对局仍在进行</strong>　·　' +
-        (p.team ? '红方向左下推进' : '蓝方向右上推进') +
-        '，击破两座防御塔并摧毁敌方星核。</p>'
+      ? '<h1>对局菜单</h1><p><strong>联机对局仍在进行</strong>　·　<span id="netStats"></span></p>'
       : '<h1>星瀑峡谷</h1><p>单人 3v3　·　跟随蓝方小兵依次击破两座防御塔，摧毁敌方星核获胜。</p>') +
     '<div class="grid">' +
     keys
@@ -340,6 +338,10 @@ export class HUD {
     if (m.online) {
       text('faction', (p.team ? '红方' : '蓝方') + ' · ' + nameOf(p))
       if (this.modal === 'board' && m.time - this.boardTime >= 0.2) this.refreshBoard(m)
+      if (this.modal === 'pause' && m.diagnostics) {
+        const { fps, response } = m.diagnostics
+        text('netStats', (fps || '–') + ' FPS　·　操作确认 ' + (Math.round(response) || '–') + ' ms')
+      }
     }
     if (this.modal === 'shop') this.refreshShop(m)
     $('hint').style.opacity = canPick ? '1' : '0'
@@ -354,20 +356,24 @@ export class HUD {
     text('team0', m.score[0])
     text('team1', m.score[1])
     text('stat', stats(p))
-    text('bt', m.units.filter((v) => v.kind === 'tower' && !v.team && v.hp > 0).length)
-    text('rt', m.units.filter((v) => v.kind === 'tower' && v.team && v.hp > 0).length)
+    let blue = 0,
+      red = 0
+    for (const v of m.units) if (v.kind === 'tower' && v.hp > 0) v.team ? red++ : blue++
+    text('bt', blue)
+    text('rt', red)
     text('lvl', p.level)
     text('gold', p.gold)
-    $('shopMark').hidden = !ITEMS.some((a, i) => p.gold >= a.cost && !p.items.includes(i))
+    const affordable = ITEMS.some((a, i) => p.gold >= a.cost && !p.items.includes(i))
+    if ($('shopMark').hidden === affordable) $('shopMark').hidden = !affordable
     text('hpText', Math.ceil(p.hp) + ' / ' + p.maxHp)
     text('manaText', Math.floor(p.mana) + ' / ' + p.maxMana)
     $('hp').style.transform = 'scaleX(' + p.hp / p.maxHp + ')'
     $('mana').style.transform = 'scaleX(' + p.mana / p.maxMana + ')'
     $('xp').style.transform = 'scaleX(' + p.xp / p.nextXp + ')'
-    $('dead').hidden = !dead
+    if ($('dead').hidden === dead) $('dead').hidden = !dead
     if (dead && $('dead').firstElementChild?.textContent !== String(Math.ceil(p.respawn)))
       $('dead').innerHTML = '<b>' + Math.ceil(p.respawn) + '</b> 秒后复活'
-    $('returning').hidden = !p.recall
+    if ($('returning').hidden === !!p.recall) $('returning').hidden = !p.recall
     if (p.recall)
       ($('returning').firstElementChild as HTMLElement).style.transform = 'scaleX(' + p.recall / 3 + ')'
     for (const k of keys) {

@@ -83,6 +83,8 @@ interface Fighter extends Unit {
   building: boolean
   size: number
   speed: number
+  baseSpeed: number
+  guard?: Fighter // previous tower, alive until this structure is vulnerable
   reach: number
   power: number
   period: number
@@ -157,9 +159,18 @@ interface Shot {
 const keys: Key[] = ['q', 'w', 'e', 'r']
 const point = (p: Vec): Vec => ({ s: p.s, t: p.t })
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
-const dist = (a: Vec, b: Vec) => Math.sqrt((a.s - b.s) ** 2 + (a.t - b.t) ** 2)
+const dist = (a: Vec, b: Vec) => {
+  const s = a.s - b.s
+  const t = a.t - b.t
+  return Math.sqrt(s * s + t * t)
+}
 const along = (p: Vec, d: Vec, r: number) => ({ s: p.s + d.s * r, t: p.t + d.t * r })
-const towards = (a: Vec, b: Vec): Vec => scaled({ s: b.s - a.s, t: b.t - a.t })
+const towards = (a: Vec, b: Vec): Vec => {
+  const s = b.s - a.s
+  const t = b.t - a.t
+  const d = Math.hypot(s, t)
+  return d > 0 ? { s: s / d, t: t / d } : { s: 1, t: 0 }
+}
 const scaled = (v: Vec) => {
   const d = Math.hypot(v.s, v.t)
   return d > 0 ? { s: v.s / d, t: v.t / d } : { s: 1, t: 0 }
@@ -187,6 +198,7 @@ class Battle implements TeamMatch {
   player: Fighter
 
   private serial = 0
+  private removeCreeps = false
   private slots = new Map<number, Fighter>()
   private reverseTurn = false
   private nextWave = 4
@@ -229,9 +241,10 @@ class Battle implements TeamMatch {
     }
     for (const team of [0, 1] as const) {
       const d = team ? 1 : -1
-      this.spawn('tower', team, d * 14, 0)
-      this.spawn('tower', team, d * 32, 0)
-      this.spawn('core', team, d * 46, 0)
+      const outer = this.spawn('tower', team, d * 14, 0)
+      const inner = this.spawn('tower', team, d * 32, 0)
+      inner.guard = outer
+      this.spawn('core', team, d * 46, 0).guard = inner
       this.summon(team, 1.35)
     }
   }
@@ -241,7 +254,7 @@ class Battle implements TeamMatch {
     u.bot = bot
     this.slots.set(slot, u)
     if (u.kind === 'bow') {
-      u.speed = 5.85
+      u.baseSpeed = u.speed = 5.85
       u.period = 0.72
       u.power = 66
     } else if (u.kind === 'mage') {
@@ -301,6 +314,7 @@ class Battle implements TeamMatch {
       building,
       size,
       speed,
+      baseSpeed: speed,
       reach,
       power: attack * growth,
       period,
@@ -311,7 +325,10 @@ class Battle implements TeamMatch {
       retreating: false,
       lane: t,
     }
-    if (this.online && !hero && !building) u.speed *= 1 + clamp((this.time - 150) / 270, 0, 0.6)
+    if (this.online && !hero && !building) {
+      u.speed *= 1 + clamp((this.time - 150) / 270, 0, 0.6)
+      u.baseSpeed = u.speed
+    }
     if (hero) this.heroes.push(u)
     if (building) this.bases.push(u)
     this.units.push(u)
@@ -366,7 +383,8 @@ class Battle implements TeamMatch {
         u.power += 28
         break
       case 1:
-        u.speed *= 1.14
+        u.baseSpeed *= 1.14
+        u.speed = u.baseSpeed * (u.slow > 0 ? 0.65 : 1)
         u.period /= 1.15
         break
       case 2:
@@ -407,18 +425,16 @@ class Battle implements TeamMatch {
     }
   }
 
-  private unlocked(t: Fighter) {
-    return (
-      !t.building || !this.bases.some((u) => u.team === t.team && u.hp > 0 && Math.abs(u.s) < Math.abs(t.s))
-    )
-  }
-
   private covered(t: Fighter) {
-    return this.units.some((u) => u.team !== t.team && !u.hero && !u.building && u.hp > 0 && dist(u, t) < 10)
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i]
+      if (u.team !== t.team && !u.hero && !u.building && u.hp > 0 && dist(u, t) < 10) return true
+    }
+    return false
   }
 
   private hit(src: Fighter, dst: Fighter, damage: number, basic = false) {
-    if (this.winner !== null || dst.hp <= 0 || !this.unlocked(dst)) return
+    if (this.winner !== null || dst.hp <= 0 || dst.guard?.hp) return
     if (dst.building) {
       damage *= basic ? 0.76 : 0.25
       if (src.slot !== undefined) damage *= src.kind === 'bow' ? 0.9 : src.kind === 'mage' ? 1.05 : 1.25
@@ -427,7 +443,7 @@ class Battle implements TeamMatch {
       if (!this.covered(dst)) damage *= 0.22 + clamp((this.time - 200) / 350, 0, 0.6)
     }
     if (src.hero && src.slot === undefined) damage *= 0.75
-    if (equipped(dst, 2)) damage *= 0.9
+    if (dst.hero && equipped(dst, 2)) damage *= 0.9
     damage = Math.round(damage)
     if (damage < 1) return
     if (dst.hero) {
@@ -440,7 +456,7 @@ class Battle implements TeamMatch {
     const dealt = Math.min(dst.hp, damage - absorb)
     dst.hp -= dealt
     this.emit('hit', src, dst, Math.ceil(dealt + absorb))
-    if (basic && !dst.building && src.hp > 0 && equipped(src, 3)) {
+    if (basic && src.hero && !dst.building && src.hp > 0 && equipped(src, 3)) {
       src.hp = Math.min(src.maxHp, src.hp + Math.round(dealt * 0.18))
     }
     if (dst.hp === 0) this.die(src, dst)
@@ -487,6 +503,7 @@ class Battle implements TeamMatch {
       }
       dst.damageFrom.clear()
     } else {
+      this.removeCreeps = true
       if (src.hero) src.cs++
       for (const u of this.heroes) {
         if (u.team !== src.team) continue
@@ -513,7 +530,7 @@ class Battle implements TeamMatch {
       this.emit('shot', u, target, undefined, target, duration)
       this.shots.push({ src: u, dst: target, arrival: this.time + duration, damage: u.power })
     }
-    if (equipped(u, 5) && u.attacks % 3 === 0) {
+    if (u.hero && u.attacks % 3 === 0 && equipped(u, 5)) {
       const group = this.units.filter(
         (v) => v.hp > 0 && v.team !== u.team && !v.building && dist(v, target) <= 4.5
       )
@@ -545,7 +562,7 @@ class Battle implements TeamMatch {
           ? u.reach
           : 0)
     for (const v of this.units) {
-      if (v.team === u.team || v.hp <= 0 || !this.unlocked(v)) continue
+      if (v.team === u.team || v.hp <= 0 || v.guard?.hp) continue
       const d = dist(v, u)
       if (d > reach + v.size) continue
       if (axis) {
@@ -643,7 +660,7 @@ class Battle implements TeamMatch {
     let target: Fighter | undefined
     let best = Infinity
     for (const v of this.units) {
-      if (v.team === u.team || v.hp <= 0 || !this.unlocked(v) || this.attackDistance(u, v) > u.reach) continue
+      if (v.team === u.team || v.hp <= 0 || v.guard?.hp || this.attackDistance(u, v) > u.reach) continue
       const score = dist(u, v) + (v.hero ? -6 : v.building ? 3 : 0)
       if (score < best) {
         target = v
@@ -702,24 +719,39 @@ class Battle implements TeamMatch {
   }
 
   private resolve(dt: number) {
-    this.shots = this.shots.filter((shot) => {
-      if (shot.arrival > this.time) return true
-      this.hit(shot.src, shot.dst, shot.damage, !shot.spell)
-      return false
-    })
-    this.waves = this.waves.filter((line) => this.lineStep(line, dt))
-    this.storms = this.storms.filter((storm) => {
-      if (storm.next > this.time) return true
+    // Compact the active projectiles in place, preserving impact order.
+    let keep = 0
+    for (let i = 0; i < this.shots.length; i++) {
+      const shot = this.shots[i]
+      if (shot.arrival > this.time) this.shots[keep++] = shot
+      else this.hit(shot.src, shot.dst, shot.damage, !shot.spell)
+    }
+    this.shots.length = keep
+    keep = 0
+    for (let i = 0; i < this.waves.length; i++) {
+      const wave = this.waves[i]
+      if (this.lineStep(wave, dt)) this.waves[keep++] = wave
+    }
+    this.waves.length = keep
+    keep = 0
+    for (let i = 0; i < this.storms.length; i++) {
+      const storm = this.storms[i]
+      if (storm.next > this.time) {
+        this.storms[keep++] = storm
+        continue
+      }
       const { src, center, radius, damage } = storm
       this.emit('bolt', src, undefined, undefined, center, 0.3, radius)
       for (const u of this.units) {
         if (u.team === src.team || u.hp <= 0 || dist(u, center) > radius + u.size) continue
         u.slow = 0.56
+        u.speed = u.baseSpeed * 0.65
         this.hit(src, u, damage)
       }
       storm.next += 0.45
-      return --storm.remaining > 0
-    })
+      if (--storm.remaining > 0) this.storms[keep++] = storm
+    }
+    this.storms.length = keep
   }
 
   recall() {
@@ -742,6 +774,7 @@ class Battle implements TeamMatch {
     u.mana = u.maxMana
     u.dir = { s: forward(u), t: 0 }
     u.recall = u.respawn = u.attackCooldown = u.shield = u.shieldTime = u.slow = 0
+    u.speed = u.baseSpeed
     u.lastHit = -10
     u.retreating = false
     u.damageFrom.clear()
@@ -750,15 +783,16 @@ class Battle implements TeamMatch {
   }
 
   private walk(u: Fighter, d: Vec, dt: number) {
-    const speed = u.speed * (u.slow > 0 ? 0.65 : 1)
+    const speed = u.speed
     if (u.attack < 0.6 && u.cast < 0.6) u.dir = scaled(d)
     u.moving = true
     // A straight attack-move from spawn crosses two towers. Slide to the nearer
     // side instead of getting pinned to a tower by the collision solver.
     let ds = d.s,
       side = d.t
-    for (const b of this.bases) {
-      if (!b.hp || dist(u, b) > 1.18 * (u.size + b.size) + speed * dt) continue
+    for (let i = 0; i < this.bases.length; i++) {
+      const b = this.bases[i]
+      if (!b.hp || Math.abs(u.s - b.s) > 4 || dist(u, b) > 1.18 * (u.size + b.size) + speed * dt) continue
       const n = towards(u, b)
       const inward = ds * n.s + side * n.t
       if (inward <= 0) continue
@@ -788,7 +822,7 @@ class Battle implements TeamMatch {
     let target: Fighter | undefined
     let best = Infinity
     for (const v of this.units) {
-      if (v.team === u.team || v.hp <= 0 || !this.unlocked(v)) continue
+      if (v.team === u.team || v.hp <= 0 || v.guard?.hp) continue
       if (v.id === input.target) {
         target = v
         break
@@ -809,15 +843,17 @@ class Battle implements TeamMatch {
     if (u.building && u.focus && u.focus.hp > 0 && inReach(u, u.focus) && !u.focus.hero) return u.focus
     let target: Fighter | undefined
     let best = Infinity
-    for (const v of this.units) {
-      if (v.team === u.team || v.hp <= 0 || !this.unlocked(v)) continue
+    const range = u.building ? u.reach : u.hero ? 13 : 9.5
+    for (let i = 0; i < this.units.length; i++) {
+      const v = this.units[i]
+      if (v.team === u.team || v.hp <= 0 || Math.abs(u.s - v.s) > range) continue
+      if (v.building && (u.building || v.guard?.hp)) continue
       const d = dist(u, v)
-      if (d > (u.building ? u.reach : u.hero ? 13 : 9.5)) continue
-      if (u.building && v.building) continue
+      if (d > range) continue
       let score = d - v.size
       if (u.hero && v.building && v.hp < v.maxHp * 0.13) score -= 14
       if (u.building) score += v.hero ? 12 : 0
-      else if (inReach(u, v)) {
+      else if (d <= u.reach + targetRadius(u, v)) {
         score -= 4
         if (u.hero && v.hero) score -= 1 + 2 * (1 - v.hp / v.maxHp)
       }
@@ -848,7 +884,8 @@ class Battle implements TeamMatch {
       // Stagger area attacks instead of spending several ultimates on one spot.
       if (ready('e') && u.hp < u.maxHp * 0.68 && (near || u.kind === 'bow')) this.cast(u, 'e')
       else if (
-        near && ready('r') &&
+        near &&
+        ready('r') &&
         !this.storms.some((s) => s.src.team === u.team && dist(s.center, near) < s.radius)
       )
         this.cast(u, 'r', near)
@@ -881,9 +918,12 @@ class Battle implements TeamMatch {
   }
 
   private bot(u: Fighter, dt: number) {
+    // A minion with a live target in reach cannot move or strike on cooldown.
+    if (!u.hero && !u.building && u.attackCooldown > 0 && u.focus && u.focus.hp > 0 && inReach(u, u.focus))
+      return
     const v = this.choose(u)
+    if (!u.hero) u.focus = v
     if (u.building) {
-      u.focus = v
       if (v) this.strike(u, v)
       return
     }
@@ -891,9 +931,14 @@ class Battle implements TeamMatch {
     if (u.hero) {
       if (u.hp / u.maxHp < 0.21) u.retreating = true
       else if (u.hp / u.maxHp > 0.62) u.retreating = false
-      const tower = this.bases.find(
-        (b) => b.hp >= b.maxHp * 0.13 && b.team !== u.team && dist(b, u) < b.reach + 1 && !this.covered(b)
-      )
+      let tower: Fighter | undefined
+      for (let i = 0; i < this.bases.length; i++) {
+        const b = this.bases[i]
+        if (b.team === u.team || b.hp < b.maxHp * 0.13 || dist(b, u) >= b.reach + 1 || this.covered(b))
+          continue
+        tower = b
+        break
+      }
       // Leave a margin between retreating and advancing to avoid flickering
       // between the two decisions at the edge of a tower's attack radius.
       if (u.retreating || (tower && dist(tower, u) < tower.reach + 0.4)) {
@@ -924,14 +969,16 @@ class Battle implements TeamMatch {
         if (Math.abs(a.s - b.s) > reach || Math.abs(a.t - b.t) > reach) continue
         const d = dist(a, b)
         if (d >= reach) continue
-        const dir = d > 0.0001 ? towards(a, b) : { s: 0, t: 1 }
+        const length = d > 0.0001 ? Math.hypot(b.s - a.s, b.t - a.t) : 0
+        const ds = length ? (b.s - a.s) / length : 0
+        const side = length ? (b.t - a.t) / length : 1
         const weightA = a.building || (controlled(a) && !controlled(b) && !b.building) ? 0 : a.hero ? 0.5 : 1
         const weightB = b.building || (controlled(b) && !controlled(a) && !a.building) ? 0 : b.hero ? 0.5 : 1
         const amount = ((reach - d) * Math.min(1, dt * 16)) / (weightA + weightB)
-        a.s -= dir.s * amount * weightA
-        a.t -= dir.t * amount * weightA
-        b.s += dir.s * amount * weightB
-        b.t += dir.t * amount * weightB
+        a.s -= ds * amount * weightA
+        a.t -= side * amount * weightA
+        b.s += ds * amount * weightB
+        b.t += side * amount * weightB
       }
     }
     for (const u of this.units) if (!u.building) bound(u)
@@ -984,7 +1031,7 @@ class Battle implements TeamMatch {
       u.attack = Math.max(0, u.attack - dt / 0.4)
       u.cast = Math.max(0, u.cast - dt / 0.4)
       u.attackCooldown = Math.max(0, u.attackCooldown - dt)
-      u.slow = Math.max(0, u.slow - dt)
+      if (u.slow > 0 && (u.slow -= dt) <= 0) u.speed = u.baseSpeed
       if (u.hero) {
         for (const key of keys) u.cd[key] = Math.max(0, u.cd[key] - dt)
         if (u.shield && (u.shieldTime -= dt) <= 0) u.shield = 0
@@ -1006,7 +1053,10 @@ class Battle implements TeamMatch {
       if (this.winner !== null) return
     }
     this.separate(dt)
-    this.units = this.units.filter((u) => u.hero || u.building || u.hp > 0)
+    if (this.removeCreeps) {
+      this.units = this.units.filter((u) => u.hero || u.building || u.hp > 0)
+      this.removeCreeps = false
+    }
   }
 }
 

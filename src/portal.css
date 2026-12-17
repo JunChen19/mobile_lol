@@ -1,10 +1,10 @@
 #gate.portal .gate-body {
-  padding: max(3vh, env(safe-area-inset-top)) max(5vw, env(safe-area-inset-right), env(safe-area-inset-left))
-    max(3vh, env(safe-area-inset-bottom));
+  --gutter-x: 5vw;
+  --gutter-y: 3vh;
 }
 .welcome {
   width: 100%;
-  min-height: 77vh;
+  min-height: min(77vh, var(--play-height));
   display: grid;
   align-items: center;
   grid-template-columns: 41% 52%;
@@ -199,11 +199,12 @@
 }
 @media (orientation: landscape) and (max-width: 1100px), (orientation: landscape) and (max-height: 680px) {
   #gate.portal .gate-body {
-    padding: 3vh max(3vw, env(safe-area-inset-right), env(safe-area-inset-left));
+    --gutter-x: 3vw;
+    --gutter-y: 6px;
   }
   .welcome {
     grid-template-columns: 39% 57%;
-    min-height: 81vh;
+    min-height: min(81vh, var(--play-height));
   }
   .welcome .wordmark {
     transform: none;
@@ -243,11 +244,12 @@
 }
 @media (orientation: portrait) {
   #gate.portal .gate-body {
-    padding: max(3vh, env(safe-area-inset-top)) 4vw max(3vh, env(safe-area-inset-bottom));
+    --gutter-x: 4vw;
+    --gutter-y: 2vh;
   }
   .welcome {
-    min-height: 88vh;
-    grid-template-columns: 1fr;
+    min-height: min(88vh, var(--play-height));
+    grid-template-columns: minmax(0, 1fr);
     align-content: space-between;
     gap: 3vh;
   }
@@ -314,8 +316,10 @@
   width: 1.15em;
   height: 1.15em;
 }
-#gate .apk:hover {
-  filter: brightness(1.2);
+@media (hover: hover) and (pointer: fine) {
+  #gate .apk:hover {
+    filter: brightness(1.2);
+  }
 }
 #gate #broadcast .apk {
   max-width: 18em;
@@ -347,6 +351,39 @@
     margin-top: 0.45em;
   }
   #gate .scan {
-    grid-template-columns: min(45%, 32vh) 1fr;
+    grid-template-columns: min(45%, var(--play-height) * 0.32) minmax(0, 1fr);
+  }
+}
+@media (orientation: landscape) and (max-height: 360px) {
+  #gate #broadcast {
+    padding-block: 0.7em;
+  }
+  #gate .scan,
+  #invite-url,
+  #host-stats {
+    margin-block: 0.4em;
+  }
+  #gate #host-help {
+    margin-top: 0.3em;
+  }
+}
+@media (orientation: portrait) and (max-height: 800px) {
+  #gate .welcome {
+    gap: 1.5vh;
+  }
+  #gate .welcome h1 {
+    font-size: min(10vw, 7vh);
+  }
+  #gate #broadcast {
+    font-size: min(1em, var(--play-height) / 42);
+    padding-block: 1.1em;
+  }
+  #gate .scan {
+    grid-template-columns: min(45%, var(--play-height) * 0.29) minmax(0, 1fr);
+    margin-top: 0.65em;
+  }
+  #invite-url,
+  #host-stats {
+    margin-block: 0.8em;
   }
 }

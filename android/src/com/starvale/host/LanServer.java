@@ -21,13 +21,18 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PushbackInputStream;
 import java.net.InetAddress;
+import java.net.Socket;
+import java.net.SocketException;
 import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -46,8 +51,11 @@ public final class LanServer extends NanoHTTPD {
 
     private static final int MAX_CLIENTS = 24;
     private static final int MAX_MESSAGE = 4096;
+    private static final int MAX_QUEUED_CHARS = 512 * 1024;
+    private static final int SOCKET_BUFFER = 8192;
     private static final long PING_INTERVAL = TimeUnit.SECONDS.toNanos(8);
     private final Listener listener;
+    private final ThreadLocal<Socket> requestSocket = new ThreadLocal<>();
     private final AtomicLong sequence = new AtomicLong();
     private final ConcurrentHashMap<String, Client> clients = new ConcurrentHashMap<>();
     private final Map<String, byte[]> qrCache = new HashMap<>();
@@ -106,7 +114,7 @@ public final class LanServer extends NanoHTTPD {
     /** Never write a socket on the simulation thread. Bound each peer's backlog independently. */
     public void send(String id, String text) {
         Client client = clients.get(id);
-        if (client != null && !client.outbox.offer(text)) client.shutdown();
+        if (client != null && !client.offer(text)) client.shutdown();
     }
 
     public void close(String id) {
@@ -116,6 +124,18 @@ public final class LanServer extends NanoHTTPD {
 
     @Override protected boolean useGzipWhenAccepted(Response response) {
         return false; // The compressed HTML is shared by all requests.
+    }
+
+    // NanoHTTPD doesn't expose the accepted socket in IHTTPSession. Keep it on
+    // the request thread so only WebSocket upgrades change the TCP send buffer.
+    @Override protected ClientHandler createClientHandler(Socket socket, InputStream input) {
+        return new ClientHandler(input, socket) {
+            @Override public void run() {
+                requestSocket.set(socket);
+                try { super.run(); }
+                finally { requestSocket.remove(); }
+            }
+        };
     }
 
     @Override public Response serve(IHTTPSession request) {
@@ -172,6 +192,14 @@ public final class LanServer extends NanoHTTPD {
                 || !"13".equals(headers.get("sec-websocket-version")) || key == null
                 || !key.matches("[A-Za-z0-9+/]{22}==")) return error(Status.BAD_REQUEST);
         if (clients.size() >= MAX_CLIENTS) return error(Status.SERVICE_UNAVAILABLE);
+        Socket socket = requestSocket.get();
+        try {
+            socket.setTcpNoDelay(true);
+            // Let the writer see congestion while old snapshots are still replaceable.
+            socket.setSendBufferSize(SOCKET_BUFFER);
+        } catch (SocketException ignored) {
+            // Socket options are hints. Keep the platform defaults if unavailable.
+        }
         Response response = new Response(Status.SWITCH_PROTOCOL, null, null, 0) {
             @Override protected void send(OutputStream out) {
                 super.send(out);
@@ -198,17 +226,63 @@ public final class LanServer extends NanoHTTPD {
 
     private final class Client {
         final String id = Long.toString(sequence.incrementAndGet());
-        final ArrayBlockingQueue<String> outbox = new ArrayBlockingQueue<>(24);
+        final ArrayDeque<String> outbox = new ArrayDeque<>();
+        int queuedChars;
+        String motion;
         final AtomicBoolean closed = new AtomicBoolean();
         final PushbackInputStream in;
-        final BufferedOutputStream out;
+        final OutputStream out;
         final Thread writer;
+        final CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder();
+        final ByteBuffer packet = ByteBuffer.allocate(8192);
 
         Client(InputStream input, OutputStream output) {
             in = new PushbackInputStream(input, 4);
-            out = new BufferedOutputStream(output);
+            out = output;
             writer = new Thread(this::writeLoop, "Starvale-WS-" + id);
             writer.setDaemon(true);
+        }
+
+        boolean offer(String text) {
+            // Match only the exact empty-event, non-terminal snapshot in host.ts.
+            // An unknown format must be retained, as must every event and result.
+            boolean replaceable = text.startsWith("{\"type\":\"frame\",")
+                    && text.endsWith(",\"winner\":null,\"events\":[]}");
+            synchronized (outbox) {
+                boolean wake = outbox.isEmpty() && motion == null;
+                if (replaceable) {
+                    motion = text;
+                } else {
+                    // Bound reliable data separately. A persistently stalled peer
+                    // must reconnect rather than see an incomplete event stream.
+                    if (text.length() > MAX_QUEUED_CHARS - queuedChars || outbox.size() >= 512) return false;
+                    motion = null;
+                    outbox.addLast(text);
+                    queuedChars += text.length();
+                }
+                if (wake) outbox.notify();
+                return true;
+            }
+        }
+
+        private String next(long deadline) throws InterruptedException {
+            synchronized (outbox) {
+                while (true) {
+                    long wait = deadline - System.nanoTime();
+                    if (wait <= 0) return null;
+                    if (!outbox.isEmpty()) {
+                        String text = outbox.removeFirst();
+                        queuedChars -= text.length();
+                        return text;
+                    }
+                    if (motion != null) {
+                        String text = motion;
+                        motion = null;
+                        return text;
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(outbox, wait);
+                }
+            }
         }
 
         void shutdown() {
@@ -218,20 +292,41 @@ public final class LanServer extends NanoHTTPD {
         }
 
         private void write(WebSocketFrame frame) throws IOException {
-            synchronized (out) { frame.write(out); }
+            int capacity = frame.getBinaryPayload().length + 10;
+            synchronized (out) { frame.write(new BufferedOutputStream(out, capacity)); }
+        }
+
+        // Writer thread only. Encode directly behind the RFC 6455 header and
+        // send one contiguous packet, without allocating a payload on every tick.
+        private void writeText(String text) throws IOException {
+            packet.clear();
+            packet.position(4);
+            if (!encoder.reset().encode(CharBuffer.wrap(text), packet, true).isUnderflow()) {
+                // Large or unusual messages use NanoWSD's general-purpose framing.
+                write(new WebSocketFrame(OpCode.Text, true, text));
+                return;
+            }
+            int length = packet.position() - 4;
+            int start = length < 126 ? 2 : 0;
+            packet.put(start, (byte) 0x81); // FIN, unmasked text
+            packet.put(start + 1, (byte) Math.min(length, 126));
+            if (start == 0) packet.putShort(2, (short) length);
+            synchronized (out) {
+                out.write(packet.array(), start, packet.position() - start);
+                out.flush();
+            }
         }
 
         private void writeLoop() {
             long nextPing = System.nanoTime() + PING_INTERVAL;
             try {
                 while (!closed.get()) {
-                    long wait = nextPing - System.nanoTime();
-                    String text = wait > 0 ? outbox.poll(wait, TimeUnit.NANOSECONDS) : null;
+                    String text = next(nextPing);
                     if (text == null) {
                         write(new WebSocketFrame(OpCode.Ping, true, new byte[0]));
                         nextPing = System.nanoTime() + PING_INTERVAL;
                     } else {
-                        write(new WebSocketFrame(OpCode.Text, true, text));
+                        writeText(text);
                     }
                 }
             } catch (InterruptedException stopped) {
@@ -248,8 +343,10 @@ public final class LanServer extends NanoHTTPD {
                 writer.start();
                 listener.connect(id);
                 ByteArrayOutputStream fragments = null;
+                CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder();
+                byte[] prefix = new byte[4];
                 while (!closed.get()) {
-                    WebSocketFrame frame = readFrame(in);
+                    WebSocketFrame frame = readFrame(in, prefix);
                     byte[] data = frame.getBinaryPayload();
                     switch (frame.getOpCode()) {
                         case Ping: write(new WebSocketFrame(OpCode.Pong, true, data)); continue;
@@ -271,7 +368,7 @@ public final class LanServer extends NanoHTTPD {
                         data = fragments.toByteArray();
                         fragments = null;
                     }
-                    listener.message(id, StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString());
+                    listener.message(id, decoder.decode(ByteBuffer.wrap(data)).toString());
                 }
             } catch (IOException disconnected) {
                 // Includes timeout, EOF, and malformed frames.
@@ -285,8 +382,7 @@ public final class LanServer extends NanoHTTPD {
 
     // NanoWSD allocates the declared payload before returning a frame. Check the
     // length prefix first so even an incomplete message stays within the budget.
-    private static WebSocketFrame readFrame(PushbackInputStream in) throws IOException {
-        byte[] prefix = new byte[4];
+    private static WebSocketFrame readFrame(PushbackInputStream in, byte[] prefix) throws IOException {
         int count = 2;
         for (int i = 0; i < count; i++) {
             int value = in.read();

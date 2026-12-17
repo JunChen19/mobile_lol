@@ -27,11 +27,11 @@ export type FromClient =
   | { type: 'join'; id: string }
   | { type: 'seat' | 'addBot' | 'removeBot'; slot: number }
   | { type: 'hero'; kind: Hero; slot?: number }
-  | { type: 'input'; input: Input }
+  | { type: 'input'; input: Input; seq?: number }
   | { type: 'use'; key: Key; dir?: Vec }
   | { type: 'buy'; index: number }
 // Shared snapshot for all clients. slot + 1 gives the controlled hero id.
-// A compact tuple avoids sending repeated property names 20 times per second.
+// A compact tuple avoids repeating property names up to 60 times per second.
 export type WireUnit = [
   id: number,
   kind: Unit['kind'],
@@ -63,6 +63,7 @@ export type WireUnit = [
   w?: number,
   e?: number,
   r?: number,
+  speed?: number,
 ]
 export type WireEffect = Omit<Effect, 'src' | 'dst'> & { src: number; dst?: number }
 export type Frame = {
@@ -70,6 +71,7 @@ export type Frame = {
   matchId: number
   time: number
   countdown: number
+  ack?: number[] // Last input processed in a simulation step per slot. Zero means none.
   units: WireUnit[]
   events: WireEffect[]
   score: [number, number]
