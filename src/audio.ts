@@ -200,8 +200,8 @@ export class Sound {
 
   effect(e: Effect, player: Unit) {
     if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return
-    const own = e.src === player
-    const taken = e.dst === player
+    const own = e.src.id === player.id
+    const taken = e.dst?.id === player.id
     if (e.kind === 'gold' || e.kind === 'death') return
     if (e.kind === 'hit' && !taken && !own) return
     if ((e.kind === 'swing' && !own) || (e.kind === 'kill' && !taken && !own)) return

@@ -1,4 +1,4 @@
-import { type World, hero, building, nameOf, tilt, wx, wz } from './world'
+import { type World, hero, building, playerName, tilt, wx, wz } from './world'
 import type { Effect, Match, Unit, Vec, Key } from './contract'
 import { skillsFor } from './sim'
 
@@ -33,14 +33,16 @@ export class Overlay {
     c.lineJoin = c.lineCap = 'round'
   }
   add(e: Effect, game: Match) {
-    const p = game.player
-    if (e.kind === 'hit' && e.dst === p) {
+    const p = game.player,
+      me = e.src.id === p.id,
+      taken = e.dst?.id === p.id
+    if (e.kind === 'hit' && taken) {
       this.hurt = Math.min(0.46, this.hurt + 0.17)
     }
-    if (e.kind === 'storm' && e.src === p) this.world.shake = 0.32
-    if (e.kind === 'dash' && e.src === p) this.world.shake = 0.2
+    if (e.kind === 'storm' && me) this.world.shake = 0.32
+    if (e.kind === 'dash' && me) this.world.shake = 0.2
     if (e.kind === 'destroy' && range(e.to, p) < 20) this.world.shake = 0.49
-    if (e.kind === 'hit' && e.dst !== p && e.src !== p) return
+    if ((e.kind === 'hit' && !taken && !me) || (e.kind === 'gold' && !me)) return
     const life =
       (
         {
@@ -84,14 +86,22 @@ export class Overlay {
     c.fillRect(x - r, y - r, r * 2, r * 2)
     c.restore()
   }
-  private label(value: string, x: number, y: number, size: number, color: string, weight = 600) {
+  private label(
+    value: string,
+    x: number,
+    y: number,
+    size: number,
+    color: string,
+    weight = 600,
+    maxWidth?: number
+  ) {
     const c = this.c
     c.font = weight + ' ' + size + 'px Arial,"PingFang SC",sans-serif'
     c.lineWidth = Math.max(2.5, size * 0.19)
     c.strokeStyle = '#02151fe0'
-    c.strokeText(value, x, y)
+    c.strokeText(value, x, y, maxWidth)
     c.fillStyle = color
-    c.fillText(value, x, y)
+    c.fillText(value, x, y, maxWidth)
   }
   private motion(e: Motion, player: Unit) {
     const c = this.c,
@@ -100,8 +110,8 @@ export class Overlay {
     const q = e.age / e.life,
       fade = Math.min(1, (1 - q) * 4),
       src = e.src,
-      other = !!src.team,
-      me = src === player
+      other = src.team !== player.team,
+      me = src.id === player.id
     const bow = src.kind === 'bow',
       mage = src.kind === 'mage'
     const a = other ? '#ff3a52' : me && bow ? '#57ff96' : me && mage ? '#ac59ff' : '#39dbff',
@@ -259,10 +269,10 @@ export class Overlay {
         break
       }
       case 'bolt': {
-        if (me && (bow || mage) && (e.radius ?? 0) > 1) {
+        if ((bow || mage) && (e.radius ?? 0) > 1) {
           const r = e.radius! * u,
-            col = bow ? '#ffbd34' : '#e355ff',
-            count = bow ? 11 : 3
+            col = other ? '#ff5364' : bow ? '#ffbd34' : '#e355ff',
+            count = bow ? (me ? 11 : 6) : 3
           for (let i = 0; i < count; i++) {
             const angle = e.seed + i * 2.4,
               k = r * Math.sqrt((i + 0.5) / count) * 0.9
@@ -357,7 +367,7 @@ export class Overlay {
           col = up
             ? '#ffcf49'
             : e.kind === 'death' || e.kind === 'destroy'
-              ? e.dst?.team
+              ? e.dst?.team !== player.team
                 ? '#ff686e'
                 : '#47e2ff'
               : a
@@ -384,20 +394,27 @@ export class Overlay {
       w = this.world,
       k = this.scale
     const occupied: { x: number; y: number; r: number }[] = []
-    for (const v of game.units) {
+    const spacing = game.online ? 32 * k : 23 * k
+    // Reserve the player's bar first. Remote snapshots can arrive in either team's order.
+    for (const v of [game.player, ...game.units.filter((u) => u.id !== game.player.id)]) {
       if (v.hp <= 0) continue
       const large = building(v.kind),
         champ = hero(v.kind),
-        own = v === game.player
+        own = v.id === game.player.id,
+        enemy = v.team !== game.player.team
       const pos = w.screen(v)
       const x = Math.round(pos.x)
       let y = Math.round(pos.y - (large ? (v.kind === 'core' ? 4.95 : 3.58) : champ ? 2.12 : 1.21) * w.unit)
       const half = (own ? 54 : large ? 51 : champ ? 42 : 15) * k
       if (x < -half || x > innerWidth + half || y < -20 || y > innerHeight + 40) continue
       if (champ || large) {
-        for (let i = 0; i < 3; i++)
-          if (occupied.some((b) => Math.abs(b.x - x) < b.r + half + 13 * k && Math.abs(b.y - y) < 22 * k))
-            y -= 23 * k
+        for (let i = 0; i < occupied.length; i++) {
+          if (
+            !occupied.some((b) => Math.abs(b.x - x) < b.r + half + 13 * k && Math.abs(b.y - y) < spacing - 1)
+          )
+            break
+          y -= spacing
+        }
         occupied.push({ x, y, r: half })
       }
       const hp = v.hp / v.maxHp,
@@ -405,7 +422,8 @@ export class Overlay {
       const left = Math.round(x - half),
         len = Math.round(half * 2),
         pad = champ || large ? 2 : 1
-      const col = own ? '#3dee78' : v.team ? '#ff4a55' : '#2fc5ff'
+      // The models and map keep their faction colors. Health bars communicate hostility.
+      const col = own ? '#3dee78' : enemy ? '#ff4a55' : '#2fc5ff'
       c.fillStyle = '#061320'
       c.fillRect(left - pad, y - pad, len + pad * 2, h + pad * 2 + (champ ? 4 : 0))
       c.fillStyle = '#502635'
@@ -428,15 +446,19 @@ export class Overlay {
         const cx = left - 8 * k,
           cy = y + h * 0.5 + 1
         c.fillStyle = '#0a1d2b'
-        c.strokeStyle = own ? '#ffe08f' : v.team ? '#fc8b7b' : '#8de6ff'
+        c.strokeStyle = own ? '#ffe08f' : enemy ? '#fc8b7b' : '#8de6ff'
         c.lineWidth = 1.4
         c.beginPath()
         c.arc(cx, cy, 10.2 * k, 0, tau)
         c.fill()
         c.stroke()
         this.label(String(v.level), cx, cy + 0.6, 13 * k, '#fff')
-        if (own || game.time < 2 || range(v, game.player) > 4)
-          this.label(nameOf(v), x, y - 13 * k, (own ? 16 : 14) * k, own ? '#ffefb5' : '#fff')
+        if (game.online || own || game.time < 2 || range(v, game.player) > 4) {
+          const label = playerName(v)
+          const chars = Array.from(label)
+          const short = chars.length > 9 ? chars.slice(0, 8).join('') + '…' : label
+          this.label(short, x, y - 13 * k, (own ? 16 : 14) * k, own ? '#ffefb5' : '#fff', 600, len + 10 * k)
+        }
       }
     }
   }
@@ -451,8 +473,9 @@ export class Overlay {
     for (const v of game.units) {
       if (v.hp <= 0) continue
       const { x, y } = w.screen(v)
-      if (v.id === this.target) this.ring(x, y, u * (building(v.kind) ? 2 : 1.16), '#ff635c', 3, '#ff315021')
-      if (building(v.kind) && v.team && range(p, v) < 11.4) {
+      if (v.id === this.target && v.team !== p.team)
+        this.ring(x, y, u * (building(v.kind) ? 2 : 1.16), '#ff635c', 3, '#ff315021')
+      if (building(v.kind) && v.team !== p.team && range(p, v) < 11.4) {
         const radius = v.kind === 'tower' ? 8.3 : 8.5
         const danger = range(p, v) <= radius
         this.ring(

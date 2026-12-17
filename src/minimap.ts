@@ -137,10 +137,11 @@ export function minimap(canvas: HTMLCanvasElement, game: Match, world: World) {
       c.fill()
     }
   }
-  for (const u of [...game.units].reverse()) {
+  // Keep the controlled marker visible when multiple heroes overlap.
+  for (const u of [...game.units.filter((u) => u.id !== game.player.id), game.player]) {
     if (u.hp <= 0 || !hero(u.kind)) continue
     const { x, y } = xy(u),
-      me = u === game.player,
+      me = u.id === game.player.id,
       r = me ? 8.1 : 6.4,
       k = indexOf(u)
     circ(x, y, r)
@@ -165,5 +166,22 @@ export function minimap(canvas: HTMLCanvasElement, game: Match, world: World) {
     c.lineWidth = 1.8
     c.strokeStyle = me ? '#fff08c' : u.team ? '#ff5261' : '#62eaff'
     c.stroke()
+    if (me && game.online) {
+      const { x: dx, y: dy } = xy({ s: u.s + u.dir.s, t: u.t + u.dir.t })
+      c.save()
+      c.translate(x, y)
+      c.rotate(Math.atan2(dy - y, dx - x))
+      c.beginPath()
+      c.moveTo(r + 7, 0)
+      c.lineTo(r + 2, 3.8)
+      c.lineTo(r + 2, -3.8)
+      c.closePath()
+      c.lineWidth = 2
+      c.strokeStyle = '#08152c'
+      c.stroke()
+      c.fillStyle = '#fff08c'
+      c.fill()
+      c.restore()
+    }
   }
 }

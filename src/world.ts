@@ -33,6 +33,7 @@ export const nameOf = (u: Unit) =>
           : u.kind === 'core'
             ? '星核'
             : '小兵'
+export const playerName = (u: Unit) => u.nickname?.trim() || nameOf(u)
 export const indexOf = (u: Unit) =>
   u.kind === 'blade'
     ? u.team
@@ -48,7 +49,7 @@ export const indexOf = (u: Unit) =>
           : 1
         : 8
 
-function makeRing() {
+function makeRing(red = false) {
   const c = document.createElement('canvas')
   c.width = c.height = 256
   const g = c.getContext('2d')!
@@ -60,11 +61,11 @@ function makeRing() {
     g.lineWidth = w
     g.stroke()
   }
-  g.shadowColor = '#12e7ff'
+  g.shadowColor = red ? '#ff7c54' : '#12e7ff'
   g.shadowBlur = 12
-  circle(96, 10, '#03caffb0')
+  circle(96, 10, red ? '#ff6432cd' : '#03caffb0')
   circle(99, 3, '#efffff')
-  circle(91, 2, '#acffff')
+  circle(91, 2, red ? '#ffe4a8' : '#acffff')
   for (let i = 0; i < 4; i++) {
     circle(109, 2, '#ffe690', 0.13, 1.44)
     g.beginPath()
@@ -94,6 +95,8 @@ export class World {
   sun = new T.DirectionalLight(0xfff1d2, 2)
   terrain = makeTerrain()
   ring = makeRing()
+  private redRing?: ReturnType<typeof makeRing>
+  private firstFrame = true
   models = new Map<number, Model>()
   pools = new Map<string, Model[]>()
   cx = 0
@@ -198,12 +201,14 @@ export class World {
     for (const [id, m] of this.models) this.recycle(id, m)
     this.look = null
     this.shake = 0
+    this.firstFrame = true
   }
   render(game: Match, time: number, dt: number) {
     const player = game.player
     const target = this.look || player
-    const rate = game.time === 0 || this.look ? 1 : 1 - Math.exp(-dt * 10)
-    const advance = this.look ? 0 : 2.08
+    const rate = this.firstFrame || game.time === 0 || this.look ? 1 : 1 - Math.exp(-dt * 10)
+    this.firstFrame = false
+    const advance = this.look ? 0 : player.team ? -2.08 : 2.08
     this.cx += (wx(target) + 0.8 * advance - this.cx) * rate
     this.cz += (wz(target) - 0.6 * advance - this.cz) * rate
     if (this.shake > 0.001) {
@@ -220,9 +225,15 @@ export class World {
     this.sun.position.set(sx - 15, 27, sz - 12)
     this.sun.target.position.set(sx, 0, sz)
     this.terrain.animate(time)
-    this.ring.visible = player.hp > 0
-    this.ring.position.set(wx(player), 0.084, wz(player))
-    this.ring.rotation.z = 0.16 * time
+    if (player.team && !this.redRing) {
+      this.redRing = makeRing(true)
+      this.scene.add(this.redRing)
+    }
+    this.ring.visible = !player.team && player.hp > 0
+    if (this.redRing) this.redRing.visible = !!player.team && player.hp > 0
+    const marker = player.team ? this.redRing! : this.ring
+    marker.position.set(wx(player), 0.084, wz(player))
+    marker.rotation.z = 0.16 * time
     const active = new Set<number>()
     for (const u of game.units) {
       if (u.hp <= 0) continue

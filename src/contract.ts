@@ -5,6 +5,7 @@ export type Key = 'q' | 'w' | 'e' | 'r'
 export type Vec = { s: number; t: number }
 export interface Unit extends Vec {
   id: number
+  nickname?: string
   kind: Kind
   team: Team
   dir: Vec // unit length, facing
@@ -62,6 +63,7 @@ export interface Input {
   target?: number
 } // move 0..1, optional focus id
 export interface Match {
+  online?: boolean
   time: number
   units: Unit[]
   player: Unit

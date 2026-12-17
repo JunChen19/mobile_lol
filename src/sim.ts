@@ -77,6 +77,8 @@ export function skillsFor(kind: Kind): Record<Key, Skill> {
 }
 
 interface Fighter extends Unit {
+  slot?: number
+  bot?: boolean
   hero: boolean
   building: boolean
   size: number
@@ -94,6 +96,25 @@ interface Fighter extends Unit {
   focus?: Fighter
   lane: number
   dash?: Line
+}
+
+type Seat = { slot: number; kind: Hero; bot: boolean; name: string }
+
+interface TeamMatch extends Match {
+  unitFor(slot: number): Unit | undefined
+  stepTeam(dt: number, inputs: Map<number, Input>): void
+  useFor(slot: number, key: Key, dir?: Vec): boolean
+  buyFor(slot: number, index: number): boolean
+  recallFor(slot: number): void
+  setBot(slot: number, bot: boolean): void
+}
+
+const idle: Input = { move: { s: 0, t: 0 }, attack: false }
+const controlled = (u: Fighter) => u.slot !== undefined && !u.bot
+const botBuilds: Record<Hero, number[]> = {
+  blade: [0, 2, 1, 3, 4, 5],
+  bow: [0, 1, 3, 5, 2, 4],
+  mage: [0, 4, 2, 1, 3, 5],
 }
 
 // Base stats are in world units and seconds. Reach is measured to the target's edge.
@@ -150,10 +171,14 @@ const bound = (v: Vec) => {
   v.t = clamp(v.t, -9, 9)
   return v
 }
-const inReach = (a: Fighter, b: Fighter) => dist(a, b) <= a.reach + (a.building ? 0 : b.size)
+// Ranged heroes need to enter tower range, even near the large core model.
+const targetRadius = (a: Fighter, b: Fighter) =>
+  a.building ? 0 : b.building && a.slot !== undefined && a.kind !== 'blade' ? 0.8 : b.size
+const inReach = (a: Fighter, b: Fighter) => dist(a, b) <= a.reach + targetRadius(a, b)
 const equipped = (u: Fighter, i: number) => u.items.includes(i)
 
-class Battle implements Match {
+class Battle implements TeamMatch {
+  readonly online: boolean
   time = 0
   score: [number, number] = [0, 0]
   winner: Team | null = null
@@ -162,6 +187,8 @@ class Battle implements Match {
   player: Fighter
 
   private serial = 0
+  private slots = new Map<number, Fighter>()
+  private reverseTurn = false
   private nextWave = 4
   private nextIncome = 1
   private heroes: Fighter[] = []
@@ -170,20 +197,36 @@ class Battle implements Match {
   private waves: Line[] = []
   private storms: Storm[] = []
 
-  constructor(chosen: Hero) {
-    this.player = this.spawn(chosen, 0, -6, 0)
-    if (chosen === 'bow') {
-      this.player.speed = 5.85
-      this.player.period = 0.72
-      this.player.power = 66
-    } else if (chosen === 'mage') {
-      this.player.mana = this.player.maxMana = 560
+  constructor(chosen: Hero | Seat[]) {
+    this.online = Array.isArray(chosen)
+    if (Array.isArray(chosen)) {
+      for (const seat of [...chosen].sort((a, b) => a.slot - b.slot)) {
+        const { slot, kind } = seat
+        if (!Number.isInteger(slot) || slot < 0 || slot > 5 || this.slots.has(slot))
+          throw new RangeError('Each player must occupy a unique slot from 0 to 5')
+        if (!['blade', 'bow', 'mage'].includes(kind)) throw new TypeError('Invalid hero')
+        const team = slot < 3 ? 0 : 1
+        const mirror = team ? -1 : 1
+        const lane = [0, 3.8, -3.8][slot % 3]
+        // Keep unit IDs stable even when a room has vacant slots.
+        this.serial = slot
+        const u = this.spawn(kind, team, (lane ? -6.6 : -6) * mirror, lane * mirror)
+        this.assignSeat(u, slot, seat.bot)
+        u.nickname = seat.name
+      }
+      if (!this.heroes.some((u) => !u.team) || !this.heroes.some((u) => u.team))
+        throw new RangeError('Both teams need at least one player')
+      this.serial = 6
+      this.player = this.heroes.find(controlled) ?? this.heroes[0]
+    } else {
+      this.player = this.spawn(chosen, 0, -6, 0)
+      this.assignSeat(this.player, 0, false)
+      this.spawn(chosen === 'bow' ? 'mage' : 'bow', 0, -7.6, 3.8)
+      this.spawn(chosen === 'blade' ? 'mage' : 'blade', 0, -4.2, -4)
+      this.spawn('blade', 1, 3.55, 0.2)
+      this.spawn('bow', 1, 7.15, -1.85)
+      this.spawn('mage', 1, 5, 3.8)
     }
-    this.spawn(chosen === 'bow' ? 'mage' : 'bow', 0, -7.6, 3.8)
-    this.spawn(chosen === 'blade' ? 'mage' : 'blade', 0, -4.2, -4)
-    this.spawn('blade', 1, 3.55, 0.2)
-    this.spawn('bow', 1, 7.15, -1.85)
-    this.spawn('mage', 1, 5, 3.8)
     for (const team of [0, 1] as const) {
       const d = team ? 1 : -1
       this.spawn('tower', team, d * 14, 0)
@@ -193,12 +236,36 @@ class Battle implements Match {
     }
   }
 
+  private assignSeat(u: Fighter, slot: number, bot: boolean) {
+    u.slot = slot
+    u.bot = bot
+    this.slots.set(slot, u)
+    if (u.kind === 'bow') {
+      u.speed = 5.85
+      u.period = 0.72
+      u.power = 66
+    } else if (u.kind === 'mage') {
+      u.mana = u.maxMana = 560
+    }
+  }
+
+  unitFor(slot: number) {
+    return this.slots.get(slot)
+  }
+
+  setBot(slot: number, bot: boolean) {
+    const u = this.unitFor(slot)
+    if (!u || u.bot === bot) return
+    u.bot = bot
+    u.retreating = false
+  }
+
   private spawn(kind: Kind, team: Team, s: number, t: number) {
     const hero = kind === 'blade' || kind === 'bow' || kind === 'mage'
     const building = kind === 'tower' || kind === 'core'
     const [health, size, speed, reach, attack, period] = stats[kind]
     // Stronger late waves break a stalemate even if both teams only defend.
-    const growth = hero || building ? 1 : 1 + Math.min(this.time / 155, 3)
+    const growth = hero || building ? 1 : 1 + Math.min(this.time / 155, this.online ? 1.35 : 3)
     const hp = Math.round(health * growth) + (kind === 'tower' && Math.abs(s) > 20 ? 500 : 0)
     const mana = hero ? 460 : 0
     const u: Fighter = {
@@ -244,6 +311,7 @@ class Battle implements Match {
       retreating: false,
       lane: t,
     }
+    if (this.online && !hero && !building) u.speed *= 1 + clamp((this.time - 150) / 270, 0, 0.6)
     if (hero) this.heroes.push(u)
     if (building) this.bases.push(u)
     this.units.push(u)
@@ -255,7 +323,7 @@ class Battle implements Match {
     for (const side of [-1, 1]) {
       this.spawn('melee', team, d * offset, side * 1.1)
       const initial = this.time === 0
-      const depth = initial ? (team ? 2.45 : 1.94) : 3
+      const depth = initial ? (this.online || team ? 2.45 : 1.94) : 3
       this.spawn('ranged', team, d * (offset + depth), side * (initial ? 2.45 : 1.85))
     }
     // A fallen inner tower opens the lane for a durable vanguard.
@@ -280,7 +348,12 @@ class Battle implements Match {
   }
 
   buy(index: number) {
-    return this.winner === null && this.purchase(this.player, index)
+    return this.buyFor(this.player.slot!, index)
+  }
+
+  buyFor(slot: number, index: number) {
+    const u = this.unitFor(slot)
+    return !!u && !u.bot && this.winner === null && this.purchase(u, index)
   }
 
   private purchase(u: Fighter, index: number) {
@@ -315,7 +388,7 @@ class Battle implements Match {
 
   private reward(u: Fighter, gold: number, xp: number) {
     u.gold += gold
-    if (gold > 5 && u === this.player) this.emit('gold', u, undefined, gold)
+    if (gold > 5 && controlled(u)) this.emit('gold', u, undefined, gold)
     if (u.level === 15) return
     u.xp += xp
     while (u.xp >= u.nextXp && u.level < 15) {
@@ -348,11 +421,12 @@ class Battle implements Match {
     if (this.winner !== null || dst.hp <= 0 || !this.unlocked(dst)) return
     if (dst.building) {
       damage *= basic ? 0.76 : 0.25
-      if (src === this.player) damage *= src.kind === 'bow' ? 0.9 : src.kind === 'mage' ? 1.05 : 1.25
+      if (src.slot !== undefined) damage *= src.kind === 'bow' ? 0.9 : src.kind === 'mage' ? 1.05 : 1.25
       damage *= 1 + clamp((this.time - 180) / 105, 0, 1.8)
+      if (this.online) damage *= 1 + clamp((this.time - 210) / 95, 0, 2)
       if (!this.covered(dst)) damage *= 0.22 + clamp((this.time - 200) / 350, 0, 0.6)
     }
-    if (src.hero && src !== this.player) damage *= 0.75
+    if (src.hero && src.slot === undefined) damage *= 0.75
     if (equipped(dst, 2)) damage *= 0.9
     damage = Math.round(damage)
     if (damage < 1) return
@@ -386,7 +460,9 @@ class Battle implements Match {
     this.emit('death', src, dst)
     if (dst.hero) {
       dst.deaths++
-      dst.respawn = Math.min(25, 6 + dst.level + Math.floor(this.time / 130))
+      dst.respawn = this.online
+        ? Math.min(29, 6 + dst.level + Math.floor(this.time / 55))
+        : Math.min(25, 6 + dst.level + Math.floor(this.time / 130))
       this.score[src.team]++
       let killer = src
       if (!src.hero) {
@@ -428,7 +504,10 @@ class Battle implements Match {
     u.attacks++
     if (u.reach < 4) {
       this.emit('swing', u, target)
-      this.hit(u, target, u.power, true)
+      // Resolve both players' swings after the input tick, allowing mutual kills.
+      if (this.online && u.hero)
+        this.shots.push({ src: u, dst: target, arrival: this.time + 0.08, damage: u.power })
+      else this.hit(u, target, u.power, true)
     } else {
       const duration = Math.max(0.1, dist(u, target) / 24)
       this.emit('shot', u, target, undefined, target, duration)
@@ -446,7 +525,12 @@ class Battle implements Match {
   }
 
   use(key: Key, dir?: Vec) {
-    const u = this.player
+    return this.useFor(this.player.slot!, key, dir)
+  }
+
+  useFor(slot: number, key: Key, dir?: Vec) {
+    const u = this.unitFor(slot)
+    if (!u || u.bot || (dir && !Number.isFinite(Math.hypot(dir.s, dir.t)))) return false
     const skill = skillsFor(u.kind)[key]
     if (!keys.includes(key) || this.winner !== null || u.hp <= 0 || u.cd[key] > 0 || u.mana < skill.mana)
       return false
@@ -639,7 +723,12 @@ class Battle implements Match {
   }
 
   recall() {
-    const u = this.player
+    this.recallFor(this.player.slot!)
+  }
+
+  recallFor(slot: number) {
+    const u = this.unitFor(slot)
+    if (!u || u.bot) return
     if (this.winner === null && u.hp > 0 && !u.recall && !u.dash) {
       u.recall = 0.001
       u.moving = false
@@ -686,11 +775,11 @@ class Battle implements Match {
   }
 
   private attackDistance(u: Fighter, v: Fighter) {
-    // Ranged heroes need to enter tower range, even near the large core model.
-    return dist(u, v) - (v.building && u.kind !== 'blade' ? 0.8 : v.size)
+    return dist(u, v) - targetRadius(u, v)
   }
 
   private control(u: Fighter, input: Input, dt: number) {
+    if (!input.move || !Number.isFinite(input.move.s) || !Number.isFinite(input.move.t)) return
     const len = Math.hypot(input.move.s, input.move.t)
     if (len > 0.01 || input.attack) u.recall = 0
     if (u.recall) return
@@ -742,6 +831,35 @@ class Battle implements Match {
 
   private botSkill(u: Fighter, v: Fighter, d: number) {
     if (v.building || u.cast > 0) return
+    if (this.online) {
+      if (this.time < 1.1) return
+      const skills = skillsFor(u.kind)
+      const ready = (key: Key) => !u.cd[key] && u.mana >= skills[key].mana
+      let near: Fighter | undefined
+      let range = skills.r.range
+      for (const enemy of this.heroes) {
+        if (enemy.team === u.team || enemy.hp <= 0) continue
+        const distance = dist(u, enemy)
+        if (distance <= range) {
+          near = enemy
+          range = distance
+        }
+      }
+      // Stagger area attacks instead of spending several ultimates on one spot.
+      if (ready('e') && u.hp < u.maxHp * 0.68 && (near || u.kind === 'bow')) this.cast(u, 'e')
+      else if (
+        near && ready('r') &&
+        !this.storms.some((s) => s.src.team === u.team && dist(s.center, near) < s.radius)
+      )
+        this.cast(u, 'r', near)
+      else if (ready('q') && d < skills.q.range - 1) this.cast(u, 'q', near ?? v)
+      else if (v.hero && ready('w')) {
+        if (u.kind === 'blade' && d > 3.5 && d < 5.5 && v.hp < v.maxHp * 0.5) this.cast(u, 'w', v)
+        if (u.kind === 'bow' && d < 4.2) this.cast(u, 'w', v)
+        if (u.kind === 'mage' && d < 3) this.cast(u, 'w', v, towards(v, u), 0.55)
+      }
+      return
+    }
     if (u.kind === 'blade') {
       if (!u.cd.e && u.hp / u.maxHp < 0.67 && u.mana >= SKILLS.e.mana) this.cast(u, 'e')
       else if (!u.cd.q && d < 9 && u.mana >= SKILLS.q.mana) this.cast(u, 'q', v)
@@ -807,8 +925,8 @@ class Battle implements Match {
         const d = dist(a, b)
         if (d >= reach) continue
         const dir = d > 0.0001 ? towards(a, b) : { s: 0, t: 1 }
-        const weightA = a.building || (a === this.player && !b.building) ? 0 : a.hero ? 0.5 : 1
-        const weightB = b.building || (b === this.player && !a.building) ? 0 : b.hero ? 0.5 : 1
+        const weightA = a.building || (controlled(a) && !controlled(b) && !b.building) ? 0 : a.hero ? 0.5 : 1
+        const weightB = b.building || (controlled(b) && !controlled(a) && !a.building) ? 0 : b.hero ? 0.5 : 1
         const amount = ((reach - d) * Math.min(1, dt * 16)) / (weightA + weightB)
         a.s -= dir.s * amount * weightA
         a.t -= dir.t * amount * weightA
@@ -820,15 +938,23 @@ class Battle implements Match {
   }
 
   step(dt: number, input: Input) {
-    if (!Number.isFinite(dt) || dt <= 0 || this.winner !== null) return
-    const count = Math.ceil(dt * 30)
-    for (let i = 0; i < count && this.winner === null; i++) this.tick(dt / count, input)
+    this.advance(dt, input)
   }
 
-  private tick(dt: number, input: Input) {
+  stepTeam(dt: number, inputs: Map<number, Input>) {
+    this.advance(dt, idle, inputs)
+  }
+
+  private advance(dt: number, input: Input, inputs?: Map<number, Input>) {
+    if (!Number.isFinite(dt) || dt <= 0 || this.winner !== null) return
+    const count = Math.ceil(dt * 30)
+    for (let i = 0; i < count && this.winner === null; i++) this.tick(dt / count, input, inputs)
+  }
+
+  private tick(dt: number, input: Input, inputs?: Map<number, Input>) {
     this.time += dt
     if (this.time >= this.nextWave) {
-      this.nextWave += Math.max(11, 15 - this.time / 90)
+      this.nextWave += this.online ? 15 : Math.max(11, 15 - this.time / 90)
       this.summon(0, 41)
       this.summon(1, 41)
     }
@@ -836,11 +962,20 @@ class Battle implements Match {
       this.nextIncome++
       for (const u of this.heroes) {
         this.reward(u, 3, 2)
-        if (u !== this.player) this.purchase(u, u.items.length)
+        if (controlled(u)) continue
+        if (!this.online) this.purchase(u, u.items.length)
+        else {
+          // A disconnected player may own an arbitrary subset of the build.
+          const next = botBuilds[u.kind as Hero].find((item) => !equipped(u, item))
+          if (next !== undefined) this.purchase(u, next)
+        }
       }
     }
     this.resolve(dt)
-    for (const u of this.units) {
+    // Alternate initiative so a lower slot number doesn't consistently act first.
+    if (this.online) this.reverseTurn = !this.reverseTurn
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[this.reverseTurn ? this.units.length - i - 1 : i]
       if (u.hp <= 0) {
         if (u.hero && (u.respawn -= dt) <= 0) this.returnHome(u, true)
         continue
@@ -858,14 +993,14 @@ class Battle implements Match {
         u.hp = Math.min(u.maxHp, u.hp + dt * regen * u.maxHp)
         u.mana = Math.min(
           u.maxMana,
-          u.mana + dt * (home ? 120 : u === this.player && u.kind === 'mage' ? 10.5 : 8)
+          u.mana + dt * (home ? 120 : u.slot !== undefined && u.kind === 'mage' ? 10.5 : 8)
         )
         if (u.dash) {
           if (!this.lineStep(u.dash, dt)) u.dash = undefined
           continue
         }
       }
-      if (u === this.player) this.control(u, input, dt)
+      if (controlled(u)) this.control(u, inputs?.get(u.slot!) ?? (u === this.player ? input : idle), dt)
       else if (!u.recall) this.bot(u, dt)
       if (u.recall && (u.recall += dt) >= 3) this.returnHome(u, false)
       if (this.winner !== null) return
@@ -877,4 +1012,8 @@ class Battle implements Match {
 
 export function createMatch(chosen: Hero = 'blade'): Match {
   return new Battle(chosen)
+}
+
+export function createTeamMatch(roster: Seat[]): TeamMatch {
+  return new Battle(roster)
 }

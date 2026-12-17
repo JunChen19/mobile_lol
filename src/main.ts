@@ -6,9 +6,13 @@ import { $, HUD, keys, type Modal } from './hud'
 import { minimap, mapPoint } from './minimap'
 import { Sound } from './audio'
 import { createMatch, skillsFor } from './sim'
-import type { Input, Vec, Key, Hero } from './contract'
+import { Lobby } from './lobby'
+import { portal } from './portal'
+import { invite, validCode } from './peer'
+import { RemoteMatch } from './remote'
+import type { Input, Vec, Key, Hero, Match } from './contract'
 
-function init() {
+function init(link?: string, code?: string) {
   let ready = false
   DefaultLoadingManager.onLoad = () => {
     ready = true
@@ -19,6 +23,7 @@ function init() {
     fx = new Overlay($('effects') as HTMLCanvasElement, scene)
   const hud = new HUD(),
     sound = new Sound()
+  let lobby: Lobby | undefined
   let match = createMatch(),
     started = false
   const held = new Set<string>()
@@ -47,8 +52,12 @@ function init() {
     dirty = true
   }
   function show(modal: Modal | null) {
-    if (match.winner !== null && modal !== 'result') return
+    if (match.winner !== null && modal !== 'result') {
+      if (!match.online) return
+      if (modal !== 'leave') modal = 'result'
+    }
     reset()
+    if (match instanceof RemoteMatch) match.stop()
     hud.show(modal, match)
     last = performance.now()
   }
@@ -58,17 +67,22 @@ function init() {
   }
   function restart(kind = match.player.kind as Hero) {
     const keep = match.time === 0 ? match.player.items : []
-    match = createMatch(kind)
-    for (const item of keep) match.buy(item)
+    const next = createMatch(kind)
+    for (const item of keep) next.buy(item)
+    begin(next)
+  }
+  function begin(next: Match) {
+    match = next
     hud.select(match.player)
     scene.reset()
     fx.list = []
     fx.hurt = 0
-    started = false
+    started = !!next.online
     lastMap = 0
     hud.newsUntil = hud.until = 0
     $('feed').innerHTML = ''
     show(null)
+    hud.update(match)
   }
   function cast(k: Key, dir?: Vec) {
     if (hud.modal || match.player.hp <= 0) return
@@ -116,7 +130,18 @@ function init() {
     const button = (e.target as HTMLElement).closest('button')
     if (!button) return
     const { action, buy, hero: choice } = button.dataset
-    if (choice) {
+    if (!lobby && action === 'lobby') return location.reload()
+    if (lobby) {
+      if (action === 'room' || action === 'lobby') {
+        lobby.home()
+        return
+      }
+      if (action === 'exit') {
+        lobby.leave()
+        return
+      }
+    }
+    if (choice && !match.online) {
       sound.ui('click')
       restart(choice as Hero)
       return
@@ -127,7 +152,7 @@ function init() {
         hud.update(match)
         hud.show('shop', match)
       }
-    } else if (action === 'new') restart()
+    } else if (action === 'new' && !match.online) restart()
     else if (action === 'close') show(null)
     else if (action) dialog(action as Modal)
   })
@@ -144,7 +169,7 @@ function init() {
     Digit4: 'r',
   }
   function keydown(e: KeyboardEvent) {
-    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (lobby?.visible || e.altKey || e.ctrlKey || e.metaKey) return
     const k = e.code
     if (['Space', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault()
     if (e.repeat) return
@@ -227,7 +252,7 @@ function init() {
     let best = Infinity,
       chosen: number | undefined
     for (const v of match.units) {
-      if (!v.team || v.hp <= 0) continue
+      if (v.team === match.player.team || v.hp <= 0) continue
       const { x, y } = scene.screen(v, building(v.kind) ? 1.9 : hero(v.kind) ? 1 : 0.63)
       const dist = Math.hypot(x - e.clientX, y - e.clientY)
       if (
@@ -244,7 +269,9 @@ function init() {
       const v = match.units.find((u) => u.id === target)!
       if (
         building(v.kind) &&
-        match.units.some((u) => u.team === 1 && building(u.kind) && u.hp > 0 && u.s < v.s)
+        match.units.some(
+          (u) => u.team !== match.player.team && building(u.kind) && u.hp > 0 && Math.abs(u.s) < Math.abs(v.s)
+        )
       ) {
         hud.notice('先摧毁前方防御塔')
         target = undefined
@@ -257,7 +284,7 @@ function init() {
   }
   function bindPointer(id: string, onDown: (e: PointerEvent) => void) {
     $(id).onpointerdown = (e) => {
-      if (hud.modal) return
+      if (lobby?.visible || hud.modal) return
       e.preventDefault()
       $(id).setPointerCapture(e.pointerId)
       onDown(e)
@@ -352,11 +379,15 @@ function init() {
   function frame(now: number) {
     const dt = Math.max(0.001, Math.min(0.083, (now - last) / 1000))
     last = now
-    if (!hud.modal || dirty) {
+    if (ready && !$('loading').hidden) $('loading').hidden = true
+    // Network matches keep advancing while a player shops or reads the scoreboard.
+    const liveMenu =
+      match.online && (match.winner === null || (hud.modal !== 'leave' && hud.modal !== 'result'))
+    if (!lobby?.visible && (!hud.modal || dirty || liveMenu)) {
       dirty = false
-      if (!hud.modal) {
+      if (!hud.modal || match.online) {
         time += dt
-        if (started) match.step(dt, readInput(dt))
+        if (started) match.step(dt, hud.modal ? { move: { s: 0, t: 0 }, attack: false } : readInput(dt))
         for (const e of match.events.splice(0)) {
           fx.add(e, match)
           hud.event(e, match)
@@ -375,20 +406,44 @@ function init() {
         minimap($('map') as HTMLCanvasElement, match, scene)
         lastMap = now
       }
-      if (match.winner !== null && !hud.modal) {
-        sound.ui(match.winner === 0 ? 'win' : 'lose')
+      if (match.winner !== null && hud.modal !== 'result' && hud.modal !== 'leave') {
+        sound.ui(match.winner === match.player.team ? 'win' : 'lose')
         show('result')
       }
     }
-    if (ready) $('loading').hidden = true
     requestAnimationFrame(frame)
   }
+  if (location.protocol !== 'file:') hud.enableLobby()
+  if (link) {
+    lobby = new Lobby(
+      link,
+      {
+        start: (next) => begin(next ?? createMatch()),
+        home: () => {
+          reset()
+          hud.show(null, match)
+          started = false
+        },
+        reset: () => reset(),
+      },
+      code
+    )
+  }
   addEventListener('blur', () => {
-    if (started && !hud.modal) show('pause')
+    if (lobby?.visible) return
+    if (match instanceof RemoteMatch) {
+      reset()
+      match.stop()
+    } else if (started && !hud.modal) show('pause')
     else reset()
   })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && started && !hud.modal) show('pause')
+    if (document.hidden && !lobby?.visible && started && !hud.modal) {
+      if (match instanceof RemoteMatch) {
+        reset()
+        match.stop()
+      } else show('pause')
+    }
   })
   addEventListener('resize', () => {
     scene.resize()
@@ -397,10 +452,35 @@ function init() {
   })
   requestAnimationFrame(frame)
 }
-try {
-  init()
-} catch (e) {
-  console.error(e)
-  $('loading').innerHTML =
-    '<strong>未能加载 3D 战场</strong><small>请在支持 WebGL 2 的浏览器中打开，并启用硬件加速。</small>'
+// Only players need a 3D context. A browser without WebGL can still host the whole match.
+const file = location.protocol === 'file:'
+const lan = file ? undefined : document.querySelector<HTMLMetaElement>('meta[name="star-lobby"]')?.content
+const startGame = (code?: string) => {
+  $('game').hidden = false
+  try {
+    init(code ? invite(code) : lan, code)
+  } catch (e) {
+    console.error(e)
+    $('loading').innerHTML =
+      '<strong>未能加载 3D 战场</strong><small>请在支持 WebGL 2 的浏览器中打开，并启用硬件加速。</small>' +
+      (file || lan ? '' : '<button id="back-home">返回首页</button>')
+    if (!file && !lan)
+      $('back-home').onclick = () => {
+        history.replaceState(null, '', location.pathname)
+        location.reload()
+      }
+  }
+}
+if (file || lan) startGame()
+else {
+  const code = new URLSearchParams(location.hash.slice(1)).get('s')?.toUpperCase()
+  if (code && validCode(code)) startGame(code)
+  else {
+    $('game').hidden = true
+    portal(startGame, code !== undefined)
+  }
+  addEventListener('hashchange', () => location.reload())
+  addEventListener('pageshow', (e) => {
+    if (e.persisted) location.reload()
+  })
 }

@@ -1,0 +1,309 @@
+#gate.portal .gate-body {
+  padding: max(3vh, env(safe-area-inset-top)) max(5vw, env(safe-area-inset-right), env(safe-area-inset-left))
+    max(3vh, env(safe-area-inset-bottom));
+}
+.welcome {
+  width: 100%;
+  min-height: 77vh;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 41% 52%;
+  justify-content: space-between;
+}
+.welcome .wordmark {
+  align-self: start;
+  justify-self: center;
+}
+#gate .console {
+  width: 100%;
+  justify-self: center;
+  text-align: center;
+  padding: 2em;
+}
+#gate .console h2 {
+  font-size: 1.8em;
+  letter-spacing: 0.06em;
+}
+#gate .console p {
+  margin-top: 0.55em;
+  color: #bfd7e4;
+  font-size: 0.96em;
+}
+#gate #choose {
+  width: 87%;
+  max-width: 29em;
+  padding: 2.45em 2.55em 1.75em;
+}
+#gate #start-server {
+  width: 100%;
+  margin-top: 1.65em;
+  font-size: 1.32em;
+  min-height: 3.2em;
+}
+#choose .flourish {
+  margin: 2em auto 1.15em;
+  font-size: 0.92em;
+  letter-spacing: 0.18em;
+}
+#gate #enter-host {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.65em;
+  margin: 0;
+}
+#gate #enter-host button {
+  padding: 0 1.3em;
+  font-size: 1.04em;
+}
+#host-key {
+  padding: 0.6em 0.75em;
+  color: #ffebbf;
+  font: inherit;
+  font-size: max(16px, 1em);
+  min-width: 0;
+  border-radius: 4px;
+  border: 1px solid #7693a2aa;
+  text-transform: uppercase;
+  text-align: center;
+  background: #041728c9;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#host-key::placeholder {
+  color: #a4bbcd;
+}
+#gate #practice {
+  margin-top: 1.3em;
+  padding: 0.7em 1.2em;
+  letter-spacing: 0.14em;
+  font-weight: 500;
+  color: #ffe8ac;
+}
+#gate #broadcast {
+  max-width: 35em;
+}
+.server-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1em;
+  text-align: left;
+}
+#host-status {
+  color: #ffdf9a;
+  font-weight: 600;
+  line-height: 1.7;
+  font-size: 1.1em;
+}
+#host-status:before {
+  content: '';
+  display: inline-block;
+  width: 0.56em;
+  height: 0.56em;
+  margin: 0 0.58em 0.06em 0.1em;
+  border-radius: 50%;
+  box-shadow: 0 0 0.75em currentColor;
+  background: currentColor;
+}
+#host-status[data-state='open'] {
+  color: #7fffdc;
+}
+#host-status[data-state='failed'],
+#gate #code-error {
+  color: #ffb59b;
+}
+#retry-host {
+  margin-top: 1.4em;
+}
+.scan {
+  display: grid;
+  grid-template-columns: 46% 1fr;
+  align-items: center;
+  gap: 1.15em;
+  margin-top: 1.65em;
+}
+#invite-qr {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 5px;
+}
+#gate .code-area h2 {
+  font-size: 1.55em;
+}
+#printed-code {
+  display: grid;
+  margin: 1.2em 0;
+  color: #b7cfdc;
+  gap: 0.25em;
+}
+#host-code {
+  font:
+    bold 1.62em/1.1 'Avenir Next',
+    'Arial',
+    sans-serif;
+  letter-spacing: 0.06em;
+  color: #ffe0a2;
+}
+#invite-url {
+  -webkit-touch-callout: default;
+  user-select: all;
+  -webkit-user-select: all;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  margin: 1.25em 0 1.4em;
+  padding: 0.65em;
+  font-size: 1.02em;
+  color: #faedce;
+  background: #0513249e;
+  border: 1px solid #738fa45c;
+  border-radius: 4px;
+}
+#host-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0 0 1.45em;
+  color: #c9e3ed;
+}
+#host-stats span {
+  display: grid;
+  gap: 0.25em;
+}
+#host-stats span + span {
+  border-left: 1px solid #dfb7685c;
+}
+#host-stats b {
+  font-size: 1.7em;
+  line-height: 1.1;
+  color: #ffe0a2;
+}
+#gate #host-help {
+  border-top: 1px solid #dfb7685c;
+  padding-top: 1em;
+  color: #ffe7b0;
+}
+#confirm-stop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #04121ecf;
+}
+#confirm-stop .glass {
+  max-width: 92%;
+  padding: 2em;
+}
+#confirm-stop .launch {
+  margin-top: 1.6em;
+  font-size: 0.83em;
+}
+#back-home {
+  font-size: 18px;
+  padding: 12px 24px;
+  color: #ffe0a2;
+}
+@media (orientation: landscape) and (max-width: 1100px), (orientation: landscape) and (max-height: 680px) {
+  #gate.portal .gate-body {
+    padding: 3vh max(3vw, env(safe-area-inset-right), env(safe-area-inset-left));
+  }
+  .welcome {
+    grid-template-columns: 39% 57%;
+    min-height: 81vh;
+  }
+  .welcome .wordmark {
+    transform: none;
+  }
+  #gate #choose,
+  #gate #broadcast {
+    padding: 1.25em 1.7em;
+  }
+  #gate #choose {
+    width: 94%;
+  }
+  #gate #start-server {
+    margin-top: 1em;
+    min-height: 2.7em;
+  }
+  #choose .flourish {
+    margin: 1.25em 0 0.85em;
+  }
+  #gate #practice {
+    margin-top: 0.6em;
+  }
+  .scan {
+    margin-top: 0.75em;
+    grid-template-columns: min(45%, 38vh) 1fr;
+  }
+  #printed-code {
+    margin: 0.55em 0;
+  }
+  #invite-url,
+  #host-stats {
+    margin: 0.7em 0;
+  }
+  #gate #host-help {
+    padding-top: 0.5em;
+  }
+}
+@media (orientation: portrait) {
+  #gate.portal .gate-body {
+    padding: max(3vh, env(safe-area-inset-top)) 4vw max(3vh, env(safe-area-inset-bottom));
+  }
+  .welcome {
+    min-height: 88vh;
+    grid-template-columns: 1fr;
+    align-content: space-between;
+    gap: 3vh;
+  }
+  .welcome .wordmark {
+    justify-self: start;
+    padding-left: 4vw;
+  }
+  #gate #choose {
+    width: 100%;
+    padding: 2em 1.5em 1.2em;
+  }
+  #gate #broadcast {
+    padding: 1.5em 1.1em;
+  }
+  #gate .code-area h2 {
+    font-size: 1.25em;
+  }
+  #printed-code {
+    margin: 0.8em 0;
+  }
+  #host-code {
+    font-size: clamp(13px, 4vw, 22px);
+    letter-spacing: 0.035em;
+  }
+  .scan {
+    gap: 0.55em;
+    margin-top: 1.25em;
+  }
+  #gate #enter-host button,
+  #gate #confirm-stop button {
+    padding: 0 0.85em;
+  }
+  #gate #host-help {
+    font-size: 0.87em;
+  }
+}
+@media (orientation: landscape) and (max-height: 420px) {
+  #gate #broadcast {
+    padding: 1em 1.35em;
+  }
+  #host-stats span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+  }
+  #host-stats b {
+    font-size: 1.35em;
+  }
+  #gate #host-help {
+    font-size: 0.95em;
+  }
+}

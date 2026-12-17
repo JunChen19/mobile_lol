@@ -7,15 +7,22 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "phone": "node serve.mjs",
-    "test": "node --experimental-strip-types tests/match.mjs"
+    "phone": "npm start",
+    "test": "node --experimental-strip-types tests/match.mjs && node --experimental-strip-types tests/team.mjs && node --experimental-strip-types --test tests/rooms.mjs tests/host.mjs",
+    "start": "node --experimental-strip-types serve.mjs",
+    "test:server": "node tests/browser.mjs"
   },
   "dependencies": {
-    "three": "0.180.0"
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
+    "three": "0.180.0",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/three": "0.180.0",
-    "qrcode": "^1.5.4",
+    "jsqr": "^1.4.0",
+    "playwright-core": "^1.66.0",
     "typescript": "~5.9.3",
     "vite": "^6.4.1",
     "vite-plugin-singlefile": "^2.3.0"
