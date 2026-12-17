@@ -8,9 +8,10 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "phone": "npm start",
-    "test": "node --experimental-strip-types tests/match.mjs && node --experimental-strip-types tests/team.mjs && node --experimental-strip-types --test tests/rooms.mjs tests/host.mjs",
+    "test": "node --experimental-strip-types tests/match.mjs && node --experimental-strip-types tests/team.mjs && node --experimental-strip-types --test tests/rooms.mjs tests/host.mjs tests/android-host.mjs",
     "start": "node --experimental-strip-types serve.mjs",
-    "test:server": "node tests/browser.mjs"
+    "test:server": "node tests/browser.mjs",
+    "apk": "npm run build && bash android/build.sh"
   },
   "dependencies": {
     "peerjs": "^1.5.5",
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
     "@types/three": "0.180.0",
+    "esbuild": "0.25.12",
     "jsqr": "^1.4.0",
     "playwright-core": "^1.66.0",
     "typescript": "~5.9.3",

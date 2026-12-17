@@ -17,6 +17,7 @@ const licenses = [
 
 export default defineConfig({
   root: 'client',
+  publicDir: '../android/release',
   base: './',
   plugins: [
     viteSingleFile(),

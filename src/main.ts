@@ -466,7 +466,7 @@ const startGame = (code?: string) => {
       (file || lan ? '' : '<button id="back-home">返回首页</button>')
     if (!file && !lan)
       $('back-home').onclick = () => {
-        history.replaceState(null, '', location.pathname)
+        history.replaceState(null, '', location.pathname + '#home')
         location.reload()
       }
   }
@@ -477,7 +477,7 @@ else {
   if (code && validCode(code)) startGame(code)
   else {
     $('game').hidden = true
-    portal(startGame, code !== undefined)
+    portal(startGame, location.hash === '#home')
   }
   addEventListener('hashchange', () => location.reload())
   addEventListener('pageshow', (e) => {

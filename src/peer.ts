@@ -109,7 +109,7 @@ export function startHost(code: string, report: (state: HostState, message: stri
   peer.on('close', () => failed('主机已关闭，请重新创建'))
   peer.on('error', (err) => {
     // Individual connection errors (including a guest closing a tab) don't end other games.
-    if (!online) failed(err.type === 'unavailable-id' ? '主机码已被占用，请重新创建' : signalError)
+    if (!online) failed(err.type === 'unavailable-id' ? '主机创建失败，请重试' : signalError)
   })
   return { stop, stats: host.stats }
 }
@@ -184,7 +184,7 @@ export function openGuest(code: string): GuestSocket {
       })
       peer.on('error', (err) => {
         if (conn?.open) return
-        if (err.type === 'peer-unavailable') finish('未找到主机，请确认主机码或重新扫码')
+        if (err.type === 'peer-unavailable') finish('未找到主机，请确认主机仍在线，或返回首页重新查找')
         else finish(conn ? channelError : signalError)
       })
       peer.on('close', () => finish(lost))

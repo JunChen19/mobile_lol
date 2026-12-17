@@ -441,10 +441,6 @@
   margin: 0.85em 0 1.2em;
   line-height: 1.65;
 }
-#gate .pop p strong {
-  color: #ffe0a2;
-  letter-spacing: 0.08em;
-}
 #gate form {
   text-align: left;
   margin-top: 1.3em;
@@ -705,7 +701,7 @@
   width: 1.3em;
   height: 1.3em;
 }
-.connect-card .connect-code {
+.connect-card .connect-mode {
   letter-spacing: 0.12em;
   font-size: 0.9em;
   color: #ffd797;

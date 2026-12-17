@@ -5,3 +5,9 @@ node_modules/
 .env
 .env.*
 *.bundle
+android/build/
+dist/*.apk
+*.keystore
+*.jks
+*.p12
+*.idsig

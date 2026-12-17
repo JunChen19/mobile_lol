@@ -45,32 +45,36 @@
   font-size: 0.92em;
   letter-spacing: 0.18em;
 }
-#gate #enter-host {
-  display: grid;
-  grid-template-columns: 1fr auto;
+#discovery {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 0.65em;
-  margin: 0;
+  color: #c1d9e8;
+  font-size: 0.96em;
+  min-height: 2em;
 }
-#gate #enter-host button {
-  padding: 0 1.3em;
-  font-size: 1.04em;
+#discovery svg {
+  color: #88ebd4;
+  width: 1.55em;
+  height: 1.55em;
+  flex: none;
 }
-#host-key {
-  padding: 0.6em 0.75em;
-  color: #ffebbf;
-  font: inherit;
-  font-size: max(16px, 1em);
-  min-width: 0;
-  border-radius: 4px;
-  border: 1px solid #7693a2aa;
-  text-transform: uppercase;
-  text-align: center;
-  background: #041728c9;
-  -webkit-user-select: text;
-  user-select: text;
+#discovery[data-state='searching'] svg {
+  animation: discovery 1s infinite alternate;
 }
-#host-key::placeholder {
-  color: #a4bbcd;
+@keyframes discovery {
+  from {
+    opacity: 0.33;
+  }
+  to {
+    opacity: 1;
+  }
+}
+#gate #find-again {
+  margin: 0.8em 0.8em 0 0;
+  color: #b6dce7;
+  border-color: #698e9a;
 }
 #gate #practice {
   margin-top: 1.3em;
@@ -108,8 +112,7 @@
 #host-status[data-state='open'] {
   color: #7fffdc;
 }
-#host-status[data-state='failed'],
-#gate #code-error {
+#host-status[data-state='failed'] {
   color: #ffb59b;
 }
 #retry-host {
@@ -128,22 +131,12 @@
   aspect-ratio: 1;
   border-radius: 5px;
 }
-#gate .code-area h2 {
+#gate .scan-info h2 {
   font-size: 1.55em;
 }
-#printed-code {
-  display: grid;
-  margin: 1.2em 0;
-  color: #b7cfdc;
-  gap: 0.25em;
-}
-#host-code {
-  font:
-    bold 1.62em/1.1 'Avenir Next',
-    'Arial',
-    sans-serif;
-  letter-spacing: 0.06em;
-  color: #ffe0a2;
+#gate #auto-help {
+  line-height: 1.85;
+  margin: 1em auto 1.2em;
 }
 #invite-url {
   -webkit-touch-callout: default;
@@ -236,8 +229,9 @@
     margin-top: 0.75em;
     grid-template-columns: min(45%, 38vh) 1fr;
   }
-  #printed-code {
+  #gate #auto-help {
     margin: 0.55em 0;
+    line-height: 1.5;
   }
   #invite-url,
   #host-stats {
@@ -268,21 +262,13 @@
   #gate #broadcast {
     padding: 1.5em 1.1em;
   }
-  #gate .code-area h2 {
+  #gate .scan-info h2 {
     font-size: 1.25em;
   }
-  #printed-code {
+  #gate #auto-help {
+    font-size: 0.9em;
     margin: 0.8em 0;
   }
-  #host-code {
-    font-size: clamp(13px, 4vw, 22px);
-    letter-spacing: 0.035em;
-  }
-  .scan {
-    gap: 0.55em;
-    margin-top: 1.25em;
-  }
-  #gate #enter-host button,
   #gate #confirm-stop button {
     padding: 0 0.85em;
   }
@@ -305,5 +291,62 @@
   }
   #gate #host-help {
     font-size: 0.95em;
+  }
+}
+#gate .apk {
+  color: #ffe4a8;
+  text-decoration: none;
+  border: 1px solid #d5b97ca3;
+  box-shadow: inset 0 0 0 2px #112c3c;
+  border-radius: 4px;
+  background: linear-gradient(170deg, #224958, #0d2536);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  font-weight: 600;
+  min-height: 2.85em;
+  padding: 0.5em 1em;
+  margin: 1em auto 0;
+  letter-spacing: 0.05em;
+}
+#gate .apk svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+#gate .apk:hover {
+  filter: brightness(1.2);
+}
+#gate #broadcast .apk {
+  max-width: 18em;
+  font-size: 0.95em;
+}
+#gate #choose .flourish {
+  margin: 1.3em 0 0.6em;
+}
+#gate #practice {
+  margin-top: 0.6em;
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  #gate #choose {
+    padding: 0.9em 1.5em;
+  }
+  #gate #choose .flourish {
+    margin: 0.8em 0 0.35em;
+  }
+  #gate #start-server,
+  #gate .apk {
+    margin-top: 0.6em;
+  }
+  #gate #practice,
+  #gate #find-again {
+    margin-top: 0.35em;
+  }
+  #gate #broadcast .apk {
+    min-height: 2.2em;
+    margin-top: 0.45em;
+  }
+  #gate .scan {
+    grid-template-columns: min(45%, 32vh) 1fr;
   }
 }

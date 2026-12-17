@@ -142,8 +142,8 @@ export class Lobby {
     const ws = this.socket
     this.socket = undefined
     ws?.close()
-    // Removing only the hash would leave the current JS session alive.
-    history.replaceState(null, '', location.pathname)
+    // Returning deliberately must not immediately rejoin the discovered host.
+    history.replaceState(null, '', location.pathname + '#home')
     location.reload()
   }
   private connectionDialog(phase: 'opening' | 'retrying' | 'failed', reason = '') {
@@ -157,17 +157,15 @@ export class Lobby {
     document.getElementById('game')!.inert = true
     this.reconnect.innerHTML =
       '<section class="connect-card" role="dialog" aria-modal="true" aria-labelledby="connect-title">' +
-      '<span class="connect-code">' +
+      '<span class="connect-mode">' +
       icon('star') +
-      ' 联机大厅 · ' +
-      safe(this.serverCode) +
-      '</span>' +
+      ' 好友联机</span>' +
       '<h2 id="connect-title">' +
       (failed ? '' : '<i></i>') +
       title +
       '</h2>' +
       '<p role="status">' +
-      safe(reason || '请稍候，正在与主机建立连接。') +
+      safe(reason || '请保持 Wi-Fi 连接，稍后将自动进入大厅。') +
       '</p>' +
       '<div><button data-do="homepage">' +
       icon('back') +
@@ -438,9 +436,7 @@ export class Lobby {
         ? '<img alt="扫码加入' +
           (id ? '房间' : '大厅') +
           '"><p>' +
-          (this.serverCode
-            ? '扫码或打开链接，主机在线时即可加入<br>主机码 <strong>' + safe(this.serverCode) + '</strong>'
-            : '连接同一 Wi-Fi，用手机浏览器扫码') +
+          (this.serverCode ? '连接同一 Wi-Fi，扫码或点链接加入' : '连接同一 Wi-Fi，用手机浏览器扫码') +
           '</p>' +
           '<div class="copy-url"><input aria-label="邀请链接" readonly value="' +
           safe(url) +
@@ -536,7 +532,7 @@ export class Lobby {
       '<div class="hall">' +
       '<div class="hero-side"><header class="wordmark"><span>' +
       icon('star') +
-      (this.serverCode ? ' 联机大厅 · ' + safe(this.serverCode) : ' 局 域 网 对 战') +
+      (this.serverCode ? ' 好友联机' : ' 局 域 网 对 战') +
       '</span><h1>星瀑峡谷</h1><div class="flourish"><i></i>◆<i></i></div></header>' +
       '<div class="launch"><button class="gold" data-do="create" ' +
       (this.connected ? '' : 'disabled') +

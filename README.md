@@ -4,14 +4,21 @@
 
 这款原创单路 MOBA 支持浏览器开服、局域网联机和单人练习。蓝方从左下向右上推进，红方向左下推进。依次拆掉对方的外塔、内塔和星核即可获胜。
 
-## 在车机上开启 Server
+## 用安卓手机开本地服
 
-1. 停车后，在车机浏览器打开 [junchen19.github.io/lol/](https://junchen19.github.io/lol/)，点「Server · 创建主机」。看到「主机在线」后，屏幕会显示二维码、网址和 10 位主机码。
-2. 所有手机连接车载 Wi-Fi，扫码后用手机系统浏览器打开。也可以在游戏首页输入主机码，点「加入」。主机不占玩家席位，开车机的人也用手机玩。
-3. 保持车机页面在前台。它负责房间管理、机器人、伤害计算和对局同步，能显示在线人数、房间数和进行中的对局数。关闭、刷新或系统回收页面都会清空本次主机的房间。重新开服后要用新码。
-4. 网页加载和建立连接需要互联网。游戏通过 [PeerJS](https://peerjs.com/client/faq) 配对，使用 WebRTC 数据通道交换游戏数据。主机码是邀请凭据，请只发给一起玩的朋友。
+1. 用安卓手机打开 [主机页面](https://junchen19.github.io/lol/#home)，点「下载安卓主机 APK」，或[直接下载安卓主机](https://junchen19.github.io/lol/starvale-server.apk)。只有开服的手机需要安装，最低支持 Android 8.0。
+2. 停车后，开服手机和参战手机都连接车载 Wi-Fi。在「星瀑峡谷主机」里点「开启主机」，等屏幕显示本地网址和二维码。
+3. 朋友用手机系统浏览器扫码，或打开应用显示的 `http://手机局域网地址:4173/`。浏览器直接进入同一个大厅，不需要账号和主机码。使用主机的玩家也可以点「复制网址」，在本机浏览器打开。
+4. 保持应用运行。安卓前台服务负责对局计算，游戏页面、房间和战场数据都通过 Wi-Fi 直接传输，无需连接公网配对服务。结束后点「关闭主机」释放资源。更换 Wi-Fi 后请重新开服并扫码。
 
-车机开服无需 WebGL。主机和手机都需要浏览器支持 WebRTC，参战手机还需要 WebGL 2。若车机浏览器不支持 WebRTC，可以用一台备用手机或电脑打开同一网址点 Server。如果无法配对，请检查主机页面是否在线，尝试允许设备互访的网络。车载热点隔离、浏览器限制或外部网络服务不可用都可能影响连接。
+局域网开服要求热点允许设备之间互访。若在开服手机上能访问，其他手机却打不开，可尝试允许互访的其他 Wi-Fi。参战浏览器需要支持 WebGL 2。安卓主机只提供本地服务，使用应用显示的局域网地址加入。下方的 GitHub Pages 自动发现功能用于浏览器主机。
+
+## 在车机浏览器上开启 Server
+
+1. 在车机浏览器打开 [junchen19.github.io/lol/](https://junchen19.github.io/lol/)，点「Server · 创建主机」。主机不占玩家席位。
+2. 手机连接同一 Wi-Fi，直接打开[游戏首页](https://junchen19.github.io/lol/)，发现主机就会自动进入大厅。先打开的手机会自动重试。没有找到时，请扫车机上的二维码直接加入。主动点「返回首页」会暂停自动加入。
+3. 保持车机页面在前台。它负责房间管理、机器人、伤害计算和对局同步，能显示在线人数、房间数和对局数。关闭、刷新或系统回收页面都会清空本次主机的房间。
+4. 网页加载和建立连接需要互联网。游戏通过 [PeerJS](https://peerjs.com/client/faq) 配对，使用 WebRTC 数据通道交换游戏数据。浏览器无法读取 Wi-Fi 名称，自动发现用网络出口和网站地址的摘要缩小查找范围，再尝试局域网直连。网络出口不同或设备互访受限时可能无法自动发现。二维码保留定向邀请，仅分享给一起玩的朋友。
 
 ## 进入房间
 
@@ -72,6 +79,13 @@
 - [ART.md](ART.md) 记录了内置 imagegen 生成的头像和技能装备图集及提示词。
 
 
+## 构建安卓主机
+
+使用 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0，设置 `JAVA_HOME`、`ANDROID_HOME`。如有需要可用 `ANDROID_BUILD_TOOLS` 指向实际工具目录。运行 `npm ci` 后执行 `npm run apk`。脚本校验第三方依赖的 SHA-256，生成签名 APK 到 `android/release/starvale-server.apk` 和 `dist/starvale-server.apk`。首次构建在本机用户目录下的 `.local/share/starvale/signing` 创建签名材料，可用 `STARVALE_KEYS` 指定专用目录。升级安装需要沿用原签名，妥善备份并保持私密。
+
+- [MainActivity.java](android/src/com/starvale/host/MainActivity.java) 提供启停、二维码、网址和实时状态。
+- [ServerService.java](android/src/com/starvale/host/ServerService.java) 在独立线程中运行 QuickJS 和[主机逻辑](src/android-host.ts)，[LanServer.java](android/src/com/starvale/host/LanServer.java) 处理局域网 HTTP 和 WebSocket。
+
 ## 发布
 
-开发入口为 `client/index.html`。根目录的 `index.html` 将旧版游戏地址引向 [/lol/](https://junchen19.github.io/lol/)。更新游戏时，先运行测试和构建，将源码及 `dist/index.html` 一同提交到 `mobile_lol`。将同一份 `dist/index.html` 发布到 `JunChen19/junchen19.github.io` 的 `lol/index.html`，保留站点其他目录。
+开发入口为 `client/index.html`。根目录的 `index.html` 将旧版游戏地址引向 [/lol/](https://junchen19.github.io/lol/)。更新游戏时，先运行测试和构建，将源码及 `dist/index.html` 一同提交到 `mobile_lol`。将构建好的 `index.html` 和 `starvale-server.apk` 一起发布到 `JunChen19/junchen19.github.io` 的 `lol/` 目录，保留站点其他目录。
