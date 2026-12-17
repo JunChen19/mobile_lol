@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+.vite/
+手机扫码.png
+.env
+.env.*
+*.bundle

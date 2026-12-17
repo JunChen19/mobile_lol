@@ -1,0 +1,406 @@
+import './style.css'
+import { DefaultLoadingManager } from 'three'
+import { World, building, hero, direction } from './world'
+import { Overlay } from './fx'
+import { $, HUD, keys, type Modal } from './hud'
+import { minimap, mapPoint } from './minimap'
+import { Sound } from './audio'
+import { createMatch, skillsFor } from './sim'
+import type { Input, Vec, Key, Hero } from './contract'
+
+function init() {
+  let ready = false
+  DefaultLoadingManager.onLoad = () => {
+    ready = true
+    dirty = true
+  }
+  const view = $('world') as HTMLCanvasElement
+  const scene = new World(view),
+    fx = new Overlay($('effects') as HTMLCanvasElement, scene)
+  const hud = new HUD(),
+    sound = new Sound()
+  let match = createMatch(),
+    started = false
+  const held = new Set<string>()
+  let target: number | undefined, goal: Vec | undefined
+  let joyId: number | undefined, hitId: number | undefined, lookId: number | undefined
+  let stickX = 0,
+    stickY = 0,
+    tap = 0
+  let aim: { id: number; key: Key; x: number; y: number; dir?: Vec; cancel: boolean } | undefined
+  let time = 0,
+    last = performance.now(),
+    lastMap = 0,
+    dirty = true
+  function reset() {
+    held.clear()
+    stickX = stickY = tap = 0
+    joyId = hitId = lookId = target = goal = aim = undefined
+    fx.aim = undefined
+    fx.mark = undefined
+    fx.target = undefined
+    scene.look = null
+    $('knob').style.transform = ''
+    $('stick').classList.remove('on')
+    $('cancel').hidden = true
+    for (const k of [...keys, 'attack']) $(k).classList.remove('keydown')
+    dirty = true
+  }
+  function show(modal: Modal | null) {
+    if (match.winner !== null && modal !== 'result') return
+    reset()
+    hud.show(modal, match)
+    last = performance.now()
+  }
+  function dialog(k: Modal) {
+    sound.ui('click')
+    show(hud.modal === k ? null : k)
+  }
+  function restart(kind = match.player.kind as Hero) {
+    const keep = match.time === 0 ? match.player.items : []
+    match = createMatch(kind)
+    for (const item of keep) match.buy(item)
+    hud.select(match.player)
+    scene.reset()
+    fx.list = []
+    fx.hurt = 0
+    started = false
+    lastMap = 0
+    hud.newsUntil = hud.until = 0
+    $('feed').innerHTML = ''
+    show(null)
+  }
+  function cast(k: Key, dir?: Vec) {
+    if (hud.modal || match.player.hp <= 0) return
+    started = true
+    const p = match.player
+    if (!match.use(k, dir)) hud.notice(p.cd[k] > 0 ? skillsFor(p.kind)[k].name + '　冷却中' : '法力不足')
+    else if (k === 'w') goal = undefined
+    $(k).classList.add('keydown')
+    window.setTimeout(() => {
+      if (aim?.key !== k) $(k).classList.remove('keydown')
+    }, 130)
+  }
+  function recall() {
+    if (match.player.hp <= 0 || match.player.recall) return
+    reset()
+    started = true
+    match.recall()
+    sound.ui('recall')
+  }
+  function audioButton() {
+    sound.toggle()
+    $('waves').setAttribute('d', sound.enabled ? 'M15.5 8q4 4 0 8m3-11q7 7 0 14' : 'M16 9l6 6m0-6-6 6')
+    if (sound.enabled) sound.ui('click')
+  }
+  async function fullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await document.documentElement.requestFullscreen()
+    } catch {
+      hud.notice('当前浏览器暂不支持全屏')
+    }
+  }
+  $('shop').onclick = () => dialog('shop')
+  $('score').onclick = $('kda').onclick = () => dialog('board')
+  $('pause').onclick = () => dialog('pause')
+  $('head').onclick = () => dialog(started ? 'pause' : 'pick')
+  $('full').onclick = fullscreen
+  $('sound').onclick = audioButton
+  $('b').onclick = recall
+  $('shade').addEventListener('click', (e) => {
+    if (e.target === $('shade')) {
+      show(null)
+      return
+    }
+    const button = (e.target as HTMLElement).closest('button')
+    if (!button) return
+    const { action, buy, hero: choice } = button.dataset
+    if (choice) {
+      sound.ui('click')
+      restart(choice as Hero)
+      return
+    }
+    if (buy !== undefined) {
+      if (match.buy(Number(buy))) {
+        sound.ui('buy')
+        hud.update(match)
+        hud.show('shop', match)
+      }
+    } else if (action === 'new') restart()
+    else if (action === 'close') show(null)
+    else if (action) dialog(action as Modal)
+  })
+  const movement = ['KeyA', 'KeyS', 'KeyD', 'KeyW', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
+  const hotkeys: Record<string, Key> = {
+    KeyQ: 'q',
+    ShiftLeft: 'w',
+    ShiftRight: 'w',
+    KeyE: 'e',
+    KeyR: 'r',
+    Digit1: 'q',
+    Digit2: 'w',
+    Digit3: 'e',
+    Digit4: 'r',
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    const k = e.code
+    if (['Space', 'Tab', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(k)) e.preventDefault()
+    if (e.repeat) return
+    sound.unlock()
+    if (k === 'Escape' || k === 'KeyH') {
+      show(hud.modal ? null : 'pause')
+      return
+    }
+    if (k === 'Tab') {
+      dialog('board')
+      return
+    }
+    if (k === 'KeyP') {
+      dialog('shop')
+      return
+    }
+    if (k === 'KeyM') {
+      audioButton()
+      return
+    }
+    if (k === 'KeyF') {
+      fullscreen()
+      return
+    }
+    if (hud.modal) return
+    if (k === 'KeyB') {
+      recall()
+      return
+    }
+    if (hotkeys[k]) {
+      cast(hotkeys[k])
+      return
+    }
+    if (k === 'Space' || movement.includes(k)) {
+      started = true
+      goal = target = undefined
+      if (k === 'Space') tap = 0.15
+      held.add(k)
+    }
+  }
+  addEventListener('keydown', keydown)
+  addEventListener('keyup', (e) => {
+    held.delete(e.code)
+  })
+  addEventListener('contextmenu', (e) => e.preventDefault())
+  addEventListener('pointerdown', () => sound.unlock(), { capture: true })
+  const stick = $('stick')
+  function joystick(e: PointerEvent) {
+    const r = stick.getBoundingClientRect()
+    const dx = e.clientX - r.left - r.width / 2,
+      dy = e.clientY - r.top - r.height / 2
+    const radius = r.width * 0.33,
+      len = Math.max(radius, Math.hypot(dx, dy))
+    stickX = dx / len
+    stickY = dy / len
+    if (Math.hypot(stickX, stickY) < 0.09) stickX = stickY = 0
+    $('knob').style.transform = 'translate(' + stickX * radius + 'px,' + stickY * radius + 'px)'
+  }
+  function look(e: PointerEvent) {
+    scene.look = mapPoint(e.clientX, e.clientY, $('map').getBoundingClientRect())
+  }
+  function updateAim(e: PointerEvent) {
+    if (!aim) return
+    const dx = e.clientX - aim.x,
+      dy = e.clientY - aim.y,
+      d = Math.hypot(dx, dy)
+    const r = $('cancel').getBoundingClientRect()
+    aim.cancel =
+      Math.hypot(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2) < r.width * 0.62
+    $('cancel').style.background = aim.cancel ? '#fa4959' : ''
+    aim.dir = d > 11 ? direction(dx, dy) : undefined
+    if (aim.dir && (aim.key === 'r' || (aim.key === 'w' && match.player.kind !== 'blade'))) {
+      const factor = Math.min(1, d / ($(aim.key).getBoundingClientRect().width * 0.88))
+      aim.dir = { s: aim.dir.s * factor, t: aim.dir.t * factor }
+    }
+    fx.aim = aim.cancel ? undefined : aim
+  }
+  function clickMap(e: PointerEvent) {
+    if (match.player.hp <= 0) return
+    let best = Infinity,
+      chosen: number | undefined
+    for (const v of match.units) {
+      if (!v.team || v.hp <= 0) continue
+      const { x, y } = scene.screen(v, building(v.kind) ? 1.9 : hero(v.kind) ? 1 : 0.63)
+      const dist = Math.hypot(x - e.clientX, y - e.clientY)
+      if (
+        dist < best &&
+        dist < Math.max(19, scene.unit * (building(v.kind) ? 1.9 : hero(v.kind) ? 1.05 : 0.75))
+      ) {
+        chosen = v.id
+        best = dist
+      }
+    }
+    started = true
+    target = chosen
+    if (target) {
+      const v = match.units.find((u) => u.id === target)!
+      if (
+        building(v.kind) &&
+        match.units.some((u) => u.team === 1 && building(u.kind) && u.hp > 0 && u.s < v.s)
+      ) {
+        hud.notice('先摧毁前方防御塔')
+        target = undefined
+      }
+      goal = undefined
+    } else {
+      const g = scene.ground(e.clientX, e.clientY)
+      goal = { s: Math.max(-51, Math.min(51, g.s)), t: Math.max(-9, Math.min(9, g.t)) }
+    }
+  }
+  function bindPointer(id: string, onDown: (e: PointerEvent) => void) {
+    $(id).onpointerdown = (e) => {
+      if (hud.modal) return
+      e.preventDefault()
+      $(id).setPointerCapture(e.pointerId)
+      onDown(e)
+    }
+  }
+  bindPointer('world', clickMap)
+  bindPointer('mapBox', (e) => {
+    lookId = e.pointerId
+    look(e)
+  })
+  bindPointer('stick', (e) => {
+    if (joyId !== undefined) return
+    joyId = e.pointerId
+    goal = target = undefined
+    started = true
+    stick.classList.add('on')
+    joystick(e)
+  })
+  bindPointer('attack', (e) => {
+    started = true
+    goal = target = undefined
+    hitId = e.pointerId
+    tap = 0.17
+  })
+  for (const key of keys)
+    bindPointer(key, (e) => {
+      if (aim || match.player.hp <= 0) return
+      aim = { id: e.pointerId, x: e.clientX, y: e.clientY, key, cancel: false }
+      fx.aim = aim
+      $('cancel').hidden = false
+      $(key).classList.add('keydown')
+    })
+  addEventListener('pointermove', (e) => {
+    if (e.pointerId === joyId) joystick(e)
+    if (e.pointerId === lookId) look(e)
+    if (e.pointerId === aim?.id) updateAim(e)
+  })
+  function end(e: PointerEvent) {
+    if (e.pointerId === joyId) {
+      stick.classList.remove('on')
+      stickX = stickY = 0
+      joyId = undefined
+      $('knob').style.transform = ''
+    }
+    if (e.pointerId === lookId) {
+      lookId = undefined
+      scene.look = null
+    }
+    if (e.pointerId === hitId) hitId = undefined
+    if (aim?.id === e.pointerId) {
+      updateAim(e)
+      const { key, cancel, dir } = aim
+      $(key).classList.remove('keydown')
+      $('cancel').hidden = true
+      aim = fx.aim = undefined
+      if (e.type === 'pointerup' && !cancel) cast(key, dir)
+    }
+  }
+  addEventListener('pointerup', end)
+  addEventListener('pointercancel', end)
+  function readInput(dt: number): Input {
+    const p = match.player
+    if (p.hp <= 0) {
+      target = goal = undefined
+    }
+    if (target !== undefined && !match.units.some((u) => u.id === target && u.hp > 0)) target = undefined
+    const has = (a: string, b: string) => Number(held.has(a) || held.has(b))
+    const dx = stickX + has('KeyD', 'ArrowRight') - has('KeyA', 'ArrowLeft')
+    const dy = stickY + has('KeyS', 'ArrowDown') - has('KeyW', 'ArrowUp')
+    const len = Math.min(1, Math.hypot(dx, dy)),
+      move = direction(dx, dy)
+    move.s *= len
+    move.t *= len
+    const attack = held.has('Space') || hitId !== undefined || tap > 0 || target !== undefined
+    if (len || attack) goal = undefined
+    if (goal) {
+      const s = goal.s - p.s,
+        t = goal.t - p.t,
+        dist = Math.hypot(s, t)
+      if (dist < 0.18) goal = undefined
+      else {
+        move.s = s / Math.max(0.5, dist)
+        move.t = t / Math.max(0.5, dist)
+      }
+    }
+    $('attack').classList.toggle('keydown', attack)
+    tap = Math.max(0, tap - dt)
+    fx.mark = goal
+    fx.target = target
+    return { move, attack, target }
+  }
+  function frame(now: number) {
+    const dt = Math.max(0.001, Math.min(0.083, (now - last) / 1000))
+    last = now
+    if (!hud.modal || dirty) {
+      dirty = false
+      if (!hud.modal) {
+        time += dt
+        if (started) match.step(dt, readInput(dt))
+        for (const e of match.events.splice(0)) {
+          fx.add(e, match)
+          hud.event(e, match)
+          sound.effect(e, match.player)
+          if (e.src === match.player && (e.kind === 'recall' || e.kind === 'respawn')) {
+            goal = target = undefined
+          }
+        }
+      }
+      scene.render(match, time, dt)
+      fx.draw(match, dt, time)
+      hud.update(match)
+      const low = match.player.hp > 0 && match.player.hp / match.player.maxHp < 0.22
+      $('damage').style.opacity = String(Math.max(fx.hurt, low ? 0.24 + 0.09 * Math.sin(time * 5) : 0))
+      if (now - lastMap >= 60 || !lastMap) {
+        minimap($('map') as HTMLCanvasElement, match, scene)
+        lastMap = now
+      }
+      if (match.winner !== null && !hud.modal) {
+        sound.ui(match.winner === 0 ? 'win' : 'lose')
+        show('result')
+      }
+    }
+    if (ready) $('loading').hidden = true
+    requestAnimationFrame(frame)
+  }
+  addEventListener('blur', () => {
+    if (started && !hud.modal) show('pause')
+    else reset()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && started && !hud.modal) show('pause')
+  })
+  addEventListener('resize', () => {
+    scene.resize()
+    fx.resize()
+    dirty = true
+  })
+  requestAnimationFrame(frame)
+}
+try {
+  init()
+} catch (e) {
+  console.error(e)
+  $('loading').innerHTML =
+    '<strong>未能加载 3D 战场</strong><small>请在支持 WebGL 2 的浏览器中打开，并启用硬件加速。</small>'
+}

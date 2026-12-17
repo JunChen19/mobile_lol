@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#081923" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>星瀑峡谷 · 3v3</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%23172942' stroke='%23fed689' stroke-width='3' d='M32 2L60 32 32 62 4 32Z'/%3E%3Cpath fill='%235df4ff' d='M32 10L45 31 32 54 19 31Z'/%3E%3C/svg%3E"
+    />
+  <!--!
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+    -->
+  </head>
+  <body>
+    <div id="game">
+      <canvas id="world"></canvas>
+      <div id="vignette"></div>
+      <canvas id="effects"></canvas>
+      <div id="damage"></div>
+      <div id="hud">
+        <div id="corner">
+          <button id="mapBox" aria-label="按住小地图查看战场">
+            <canvas id="map" width="420" height="420"></canvas>
+          </button>
+          <button id="shop" title="装备商店 (P)" aria-label="打开装备商店">
+            <svg width="26" height="24" viewBox="0 0 30 26">
+              <g stroke="#97551b" stroke-width="1.15" fill="#ffbe30">
+                <path d="M2 12v8c0 6 18 6 18 0v-8" />
+                <ellipse cx="11" cy="12" rx="9" ry="3.8" fill="#ffec79" />
+                <path d="M2 16q9 7 18 0M2 19q9 7 18 0" fill="none" />
+                <circle cx="19" cy="10" r="9" fill="#f3a322" stroke="#ffe081" stroke-width="2" />
+                <path d="M19 4l4 6-4 6-4-6z" fill="#ffed88" stroke="none" />
+              </g>
+            </svg>
+            <b id="gold">300</b><i id="shopMark">+</i>
+          </button>
+        </div>
+        <button id="score" title="对局战绩 (Tab)" aria-label="查看对局战绩">
+          <svg viewBox="0 0 404 74" class="plate">
+            <defs>
+              <linearGradient id="edge" x2="0" y2="100%">
+                <stop stop-color="#fff5c3" />
+                <stop offset=".45" stop-color="#b78947" />
+                <stop offset="1" stop-color="#f8d694" />
+              </linearGradient>
+              <linearGradient id="bg">
+                <stop stop-color="#11364a" stop-opacity=".85" />
+                <stop offset=".34" stop-color="#112437" />
+                <stop offset=".52" stop-color="#071728" />
+                <stop offset=".66" stop-color="#251b29" />
+                <stop offset="1" stop-color="#451b29" stop-opacity=".88" />
+              </linearGradient>
+              <linearGradient id="ice">
+                <stop stop-color="#20cfff" stop-opacity=".05" />
+                <stop offset="1" stop-color="#65f7ff" />
+              </linearGradient>
+              <linearGradient id="fire">
+                <stop stop-color="#ff5561" />
+                <stop offset="1" stop-color="#ff5c68" stop-opacity=".05" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M1 -1H403L364 39H309L290 51H245L202 65 159 51H114L95 39H40Z"
+              fill="url(#bg)"
+              stroke="url(#edge)"
+              stroke-width="1.6"
+            />
+            <path
+              d="M9 1L41 34H97L115 46H160M395 1L363 34H307L289 46H244"
+              stroke="#b48b55"
+              fill="none"
+              stroke-opacity=".5"
+            />
+            <path d="M98 37L114 48H155" stroke="url(#ice)" fill="none" stroke-width="3" />
+            <path d="M306 37L290 48H249" stroke="url(#fire)" fill="none" stroke-width="3" />
+            <path
+              d="M140 -1L158 50 202 63 246 50 264 -1"
+              fill="#091826"
+              stroke="url(#edge)"
+              stroke-width="1.4"
+            />
+            <path d="M147 0L162 46 202 58 242 46 257 0" fill="none" stroke="#675639" />
+            <path d="M193 60L202 52 211 60 202 69Z" fill="#17344c" stroke="url(#edge)" stroke-width="1.6" />
+            <path d="M197 60L202 56 207 60 202 65Z" fill="#8feeff" />
+          </svg>
+          <span class="towers blue"
+            ><svg viewBox="0 0 24 24"><use href="#turret" /></svg><b id="bt">2</b></span
+          >
+          <b id="team0">0</b><b id="clock">00:00</b><b id="team1">0</b>
+          <span class="towers red"
+            ><b id="rt">2</b><svg viewBox="0 0 24 24"><use href="#turret" /></svg
+          ></span>
+        </button>
+        <div id="tools">
+          <button id="kda" title="击杀 / 阵亡 / 助攻">
+            <svg viewBox="0 0 24 24"><use href="#swords" /></svg><b id="stat">0 / 0 / 0</b>
+          </button>
+          <button class="tool" id="sound" title="游戏音效 (M)" aria-label="切换音效">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor" />
+              <path
+                id="waves"
+                d="M15.5 8q4 4 0 8m3-11q7 7 0 14"
+                stroke="currentColor"
+                fill="none"
+                stroke-width="2"
+              />
+            </svg>
+          </button>
+          <button class="tool" id="full" title="全屏 (F)" aria-label="切换全屏">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.1"
+              />
+            </svg>
+          </button>
+          <button class="tool" id="pause" title="暂停与操作说明 (Esc)" aria-label="暂停与操作说明">
+            <svg viewBox="0 0 24 24"><path d="M6.5 5h4v14h-4zm7 0h4v14h-4z" /></svg>
+          </button>
+        </div>
+        <div id="stick" aria-label="移动摇杆">
+          <svg viewBox="0 0 200 200">
+            <g id="pointer">
+              <path d="M90 24L100 10 110 24 100 19Z" fill="#e1fcff" />
+              <path
+                d="M46 45Q60 30 84 25 M116 25Q140 30 154 45"
+                stroke="#b7e7ec"
+                stroke-width="1.5"
+                fill="none"
+              />
+            </g>
+            <use href="#pointer" transform="rotate(90 100 100)" />
+            <use href="#pointer" transform="rotate(180 100 100)" />
+            <use href="#pointer" transform="rotate(270 100 100)" />
+          </svg>
+          <div id="knob"></div>
+        </div>
+        <div id="champ">
+          <div id="meter">
+            <div class="bar health"><i id="hp"></i><b id="hpText"></b></div>
+            <div class="bar mana"><i id="mana"></i><b id="manaText"></b></div>
+            <div class="bar xp"><i id="xp"></i></div>
+          </div>
+          <button id="head" title="选择英雄" aria-label="选择英雄">
+            <i class="art"></i><b id="lvl">1</b><span id="pickTag">换英雄</span>
+          </button>
+        </div>
+        <div id="hint"></div>
+        <div id="skills"></div>
+        <div id="cancel" hidden>取消</div>
+        <div id="notice"></div>
+        <div id="feed"></div>
+        <div id="dead" hidden></div>
+        <div id="returning" hidden>
+          正在回城
+          <div></div>
+        </div>
+      </div>
+      <div id="shade" hidden><section id="panel" role="dialog" aria-modal="true"></section></div>
+      <div id="loading">
+        <div class="crystal"></div>
+        <strong>星 瀑 峡 谷</strong><small>正在进入战场</small>
+      </div>
+    </div>
+    <svg width="0" height="0" style="position: absolute">
+      <symbol id="turret" viewBox="0 0 24 24">
+        <path
+          d="M12 1L15 6 12 10 9 6ZM4 5L9 10H15L20 5V11L17 14 19 21H5L7 14 4 11ZM10 15L9 19H15L14 15Z"
+          fill-rule="evenodd"
+        />
+      </symbol>
+      <symbol id="swords" viewBox="0 0 24 24">
+        <path
+          d="M2 2L6.5 3 17.4 14 19.5 12 21 13.5 18.5 16 22 19.5 19.5 22 16 18.5 13.5 21 12 19.5 14 17.4 3 6.5ZM22 2L21 6.5 15 12.5 11.5 9 17.5 3ZM8 12.5L11.5 16 10 17.5 12 19.5 10 21 7.8 18.5 4 22 2 20 5.5 16 3 13.5 4.5 12 6.5 14Z"
+        />
+      </symbol>
+    </svg>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
